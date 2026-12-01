@@ -134,7 +134,11 @@
   const fresh = () => ({ lives: RULES.maxLives, lifeTs: null, xp: 0, difficulty: 1, lang: "en-US", prog: {}, rating: 1000, passed: {}, fails: {}, stars: {}, best: {}, words: {}, missed: [], duels: { w: 0, l: 0, d: 0 }, endless: 0 });
   let state;
   try { state = Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY) || "{}")); } catch { state = fresh(); }
-  const save = () => localStorage.setItem(KEY, JSON.stringify(state));
+  const save = () => {
+    state._savedAt = Date.now();
+    localStorage.setItem(KEY, JSON.stringify(state));
+    if (window.Online && Online.user) Online.pushSave(state);   // cloud copy (debounced)
+  };
 
   // ---------- Helpers ----------
   const app = document.getElementById("app");
@@ -506,6 +510,48 @@
     </div>`;
   }
 
+  // ---------- Account / cloud save card ----------
+  function accountCardHTML() {
+    if (!window.Online || !Online.enabled) return `<div class="card account"><div class="row"><h3>☁️ ออนไลน์</h3></div>
+      <p class="muted">ยังไม่ได้เชื่อมเซิร์ฟเวอร์ · เล่นแบบออฟไลน์ ความคืบหน้าเก็บในเครื่องนี้เท่านั้น</p></div>`;
+    if (!Online.user) return `<div class="card account"><div class="row"><h3>☁️ ออนไลน์</h3></div><p class="muted">กำลังเชื่อมต่อ…</p></div>`;
+    const guest = Online.isGuest;
+    return `<div class="card account">
+      <div class="row"><h3>☁️ บัญชี</h3><span class="spacer"></span><span class="chip">${guest ? "ผู้เล่นชั่วคราว" : "✔ " + esc(Online.user.email || "บัญชีอีเมล")}</span></div>
+      <p class="muted">บันทึกความคืบหน้าขึ้นคลาวด์อัตโนมัติ</p>
+      <label class="acc-label">ชื่อในตารางอันดับ</label>
+      <div class="row acc-row"><input id="accname" class="typebox small" maxlength="20" placeholder="ชื่อของคุณ">
+        <select id="acccc" class="typebox small cc-select">${FLAGS.map(f => `<option value="${f}">${f}</option>`).join("")}</select></div>
+      <button class="btn secondary" id="accsave">บันทึกชื่อ</button>
+      ${guest ? `<p class="muted" style="margin-top:12px">ผูกอีเมลไว้ ความคืบหน้าจะไม่หาย และเล่นต่อในเครื่องอื่นได้</p>
+        <input id="accemail" class="typebox small" type="email" autocomplete="email" placeholder="อีเมลของคุณ">
+        <button class="btn" id="acclink">ผูกอีเมลกับบัญชีนี้</button>
+        <p class="center"><button class="back" id="acclogin" style="font-size:13px">มีบัญชีในเครื่องอื่นแล้ว? ล็อกอินด้วยอีเมล</button></p>`
+        : `<p class="center"><button class="back" id="accout" style="font-size:13px">ออกจากระบบ</button></p>`}
+      <p class="muted" id="accmsg"></p>
+    </div>`;
+  }
+  function bindAccountCard() {
+    if (!window.Online || !Online.enabled || !Online.user) return;
+    const msg = t => { const m = $("accmsg"); if (m) m.textContent = t; };
+    Online.profile().then(p => { if (p && $("accname")) { $("accname").value = p.display_name; $("acccc").value = p.country; } }).catch(() => {});
+    $("accsave").onclick = async () => {
+      const name = $("accname").value.trim();
+      if (!name) return msg("ใส่ชื่อก่อนนะ");
+      try { await Online.setProfile(name, $("acccc").value); msg("บันทึกชื่อแล้ว ✔"); } catch (e) { msg("บันทึกไม่สำเร็จ: " + e.message); }
+    };
+    const email = () => ($("accemail") ? $("accemail").value.trim() : "");
+    if ($("acclink")) $("acclink").onclick = async () => {
+      if (!/^\S+@\S+\.\S+$/.test(email())) return msg("อีเมลไม่ถูกต้อง");
+      try { await Online.linkEmail(email()); msg("ส่งลิงก์ยืนยันไปที่อีเมลแล้ว เปิดอีเมลแล้วกดลิงก์เพื่อยืนยัน"); } catch (e) { msg("ไม่สำเร็จ: " + e.message); }
+    };
+    if ($("acclogin")) $("acclogin").onclick = async () => {
+      if (!/^\S+@\S+\.\S+$/.test(email())) return msg("ใส่อีเมลที่เคยผูกไว้ในช่องด้านบนก่อน");
+      try { await Online.loginEmail(email()); msg("ส่งลิงก์ล็อกอินแล้ว เปิดลิงก์จากอีเมลในเครื่องนี้"); } catch (e) { msg("ไม่สำเร็จ: " + e.message); }
+    };
+    if ($("accout")) $("accout").onclick = async () => { if (confirm("ออกจากระบบ? ความคืบหน้ายังอยู่ในเครื่องนี้")) { await Online.signOut(); Online.init(); go(renderHome); } };
+  }
+
   // Jump bar: tap a world to scroll to it on the long map
   function worldNavHTML() {
     const chip = (wd, wi) => {
@@ -558,6 +604,7 @@
           <div class="sheet-head"><b>เมนู</b><span class="spacer"></span><button class="back" id="closesheet" aria-label="ปิด">✕</button></div>
           <div class="card hero">${Mascot.svg(state.lives === 0 ? "lose" : "idle")}<div class="bubble">${esc(msg)}</div></div>
           ${langCardHTML()}
+          ${accountCardHTML()}
           ${arenaCardHTML()}
           <div class="card">
             <div class="row"><h3>💗 ชีวิต</h3><span class="spacer"></span><span class="hearts" data-hearts>${heartsHTML()}</span></div>
@@ -602,7 +649,8 @@
     $("reset").onclick = () => { if (confirm("ล้างความคืบหน้าทั้งหมดในเครื่องนี้? (ทุกภาษา)")) { state = fresh(); save(); go(renderHome); } };
     app.querySelectorAll(".wchip").forEach(c => c.onclick = () => { const el = $("world-" + c.dataset.wi); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); });
     app.querySelectorAll(".diff").forEach(b => b.onclick = () => { state.difficulty = +b.dataset.d; save(); go(renderHome); });
-    app.querySelectorAll(".lang").forEach(b => b.onclick = () => { switchLang(b.dataset.lang); go(renderHome); });
+    app.querySelectorAll(".lang").forEach(b => b.onclick = () => { switchLang(b.dataset.lang); syncRating(); go(renderHome); });
+    bindAccountCard();
     const jumpCur = () => { const c = app.querySelector(".node.current"); if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); };
     $("jumpcur").onclick = jumpCur;
     // the long map opens where the player is
@@ -963,9 +1011,13 @@
     $("board").onclick = () => go(renderLeaderboard, "world");
   }
 
-  // ---------- Matchmaking (simulated until there is a server) ----------
+  // ---------- Matchmaking ----------
+  // Online: real players through Supabase; falls back to a (labelled) practice bot after 20 s.
+  // Offline / not configured: practice bot straight away.
+  const online = () => !!(window.Online && Online.enabled && Online.user);
   function renderMatchmaking() {
     if (!guardArena()) return;
+    if (online()) return renderOnlineSearch();
     screen = "matchmaking";
     const r = state.rating;
     app.innerHTML = `${hud()}
@@ -983,7 +1035,224 @@
     later(() => go(renderMatchFound, makeOpponent()), rand(...RULES.searchSeconds) * 1000);
   }
 
-  function renderMatchFound(opp) {
+  function renderOnlineSearch() {
+    screen = "matchmaking";
+    const r = state.rating;
+    app.innerHTML = `${hud()}
+      <div class="narrow"><div class="card center mm">
+        <div class="radar"><span class="ring"></span><span class="ring r2"></span><span class="ring r3"></span><span class="sweep"></span><div class="radar-m">${Mascot.svg("idle")}</div></div>
+        <h2>🌐 กำลังหาผู้เล่นจริง…</h2>
+        <p class="muted">${ccB(LANG().cc)} ${LANG().name} · ช่วงแต้ม ${r - 300}–${r + 300} · <span id="mmtime">0:00</span></p>
+        <p class="muted" id="mmnote">ถ้าไม่เจอใครใน 20 วินาที จะจับคู่กับบอทฝึกซ้อมแทน</p>
+        <button class="btn secondary" id="cancel">ยกเลิก</button>
+      </div></div>`;
+    bindBack(renderArena);
+    $("cancel").onclick = () => go(renderArena);
+    const t0 = Date.now();
+    const iv = setInterval(() => { const e = $("mmtime"); if (e) e.textContent = mmss(Date.now() - t0); }, 250);
+    let match = null, unwatch = null, done = false;
+    const start = m => { if (done) return; done = true; go(startOnlineDuel, m); };
+    onLeave(() => { clearInterval(iv); if (unwatch) unwatch(); if (!done && match) Online.leave(match.id); });
+    Online.findMatch(state.lang).then(m => {
+      match = m;
+      if (m.status === "active") return start(m);
+      unwatch = Online.watchMatch(m.id, nm => { match = nm; if (nm.status === "active") start(nm); });
+    }).catch(e => {
+      console.warn(e);
+      const n = $("mmnote"); if (n) n.textContent = "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ จับคู่กับบอทฝึกซ้อมแทน";
+      later(() => { done = true; go(renderMatchFound, makeOpponent(), "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ จึงจับคู่กับบอทฝึกซ้อมแทน"); }, 1500);
+    });
+    later(() => {
+      if (done) return;
+      done = true;
+      if (match) Online.leave(match.id);
+      go(renderMatchFound, makeOpponent(), "ยังไม่มีผู้เล่นจริงว่างในช่วงแต้มนี้ จึงจับคู่กับบอทฝึกซ้อมแทน");
+    }, 20000);
+  }
+
+  // ---------- Live online duel (server keeps the score and the clock) ----------
+  function startOnlineDuel(m) {
+    screen = "duel";
+    const me = Online.user.id, iAmP1 = m.p1 === me;
+    const run = { m, iAmP1, shown: -1, finished: false, combo: 0, oppAnswered: false,
+      opp: { name: "คู่แข่ง", flag: "TH", rating: iAmP1 ? m.p2_rating : m.p1_rating } };
+    app.innerHTML = `
+      <div class="narrow">
+      <header class="hud"><button class="back" id="back" aria-label="ยอมแพ้">✕</button><b id="qnum">เตรียมตัว…</b><span class="spacer"></span><span class="chip">🌐 ผู้เล่นจริง</span></header>
+      <div class="arena">
+        <div class="fighter" id="fme"><div class="who">คุณ</div>${Mascot.svg("idle", "player")}<div class="score" id="sme">0</div><div class="muted" id="mestat"></div></div>
+        <div class="vs">VS</div>
+        <div class="fighter" id="fbot"><div class="who" id="oppname">${cc("TH")} คู่แข่ง</div>${Mascot.svg("idle", "bot")}<div class="score" id="sopp">0</div><div class="muted" id="botstat">เชื่อมต่อแล้ว</div></div>
+      </div>
+      <div class="timer"><i id="bar"></i></div>
+      <div class="ladder" id="ladder">${RULES.ladder.map(([s, p]) => `<span data-p="${p}">+${p} ≤${s}วิ</span>`).join("")}</div>
+      <div id="q"><div class="card center"><p class="muted">จับคู่กับผู้เล่นจริงได้แล้ว!</p><div class="count" id="count">…</div></div></div></div>`;
+    Online.player(iAmP1 ? m.p2 : m.p1, state.lang).then(o => {
+      run.opp = o;
+      const el = $("oppname"); if (el) el.innerHTML = `${cc(o.flag)} ${esc(o.name)} <span class="mini-rating">${league(o.rating).icon} ${o.rating}</span>`;
+    }).catch(() => {});
+    $("back").onclick = () => { if (confirm("ออกจากดวล? จะนับเป็นแพ้")) Online.leave(m.id); };
+    const unwatch = Online.watchMatch(m.id, nm => onlineUpdate(run, nm));
+    onLeave(() => { unwatch(); cancelAnimationFrame(run.raf); clearInterval(run.tickIv); clearInterval(run.countIv); });
+    onlineUpdate(run, m);
+  }
+
+  function onlineUpdate(run, nm) {
+    if (run.finished) return;
+    run.m = nm;
+    if (nm.status === "cancelled") return go(renderArena);
+    const ms = run.iAmP1 ? nm.p1_score : nm.p2_score, os = run.iAmP1 ? nm.p2_score : nm.p1_score;
+    const sme = $("sme"), sop = $("sopp");
+    if (sme && sme.textContent !== String(ms)) { sme.textContent = ms; bump(sme); }
+    if (sop && sop.textContent !== String(os)) { sop.textContent = os; bump(sop); }
+    const oppAns = run.iAmP1 ? nm.p2_ans : nm.p1_ans;
+    if (run.shown >= 0 && oppAns >= run.shown && !run.oppAnswered) { run.oppAnswered = true; const s = $("botstat"); if (s) s.textContent = "ตอบแล้ว!"; }
+    if (nm.status === "done") {
+      run.finished = true;
+      cancelAnimationFrame(run.raf); clearInterval(run.tickIv);
+      revealOnline(run, run.shown).finally(() => later(() => finishOnline(run), 1800));
+      return;
+    }
+    if (nm.status === "active" && nm.current_q !== run.shown) {
+      const prev = run.shown;
+      run.shown = nm.current_q; run.oppAnswered = false;
+      cancelAnimationFrame(run.raf); clearInterval(run.tickIv);
+      if (prev >= 0) revealOnline(run, prev);
+      const at = new Date(nm.q_started_at).getTime();
+      if (prev < 0) {   // countdown before the first question
+        clearInterval(run.countIv);
+        run.countIv = setInterval(() => { const c = $("count"); if (c) c.textContent = Math.max(1, Math.ceil((at - Online.now()) / 1000)); }, 200);
+      }
+      const qi = nm.current_q;
+      later(() => { clearInterval(run.countIv); if (run.shown === qi && !run.finished) showOnlineQ(run, qi); }, Math.max(0, at - Online.now()));
+    }
+  }
+
+  function showOnlineQ(run, qi) {
+    const Q = run.m.questions[qi];
+    const word = byId[Q.t], opts = Q.c.map(id => byId[id]);
+    if (!word || opts.some(o => !o)) { console.warn("unknown word id in match", Q); return; }
+    const val = Q.type === "meaning" ? (w => w.m) : T;
+    const q = { word, type: Q.type, answer: val(word), choices: opts.map(val), choiceWords: opts, removed: [], showPy: true, typeHint: false };
+    $("qnum").textContent = `ข้อ ${qi + 1}/${run.m.questions.length}`;
+    $("botstat").textContent = "กำลังคิด…"; $("mestat").textContent = "";
+    const box = $("q");
+    box.className = ""; void box.offsetWidth; box.className = "q-in";
+    box.innerHTML = questionHTML(q);
+    box.querySelectorAll("[data-say]").forEach(b => b.onclick = () => speak(b.dataset.say));
+    if (q.type === "listen" || q.type === "meaning") setTimeout(() => speak(T(word)), 200);
+    let answered = false;
+    const pick = async i => {
+      if (answered || run.shown !== qi || run.finished) return;
+      answered = true;
+      const b = box.querySelector(`.choice[data-i="${i}"]`);
+      b.classList.add("picked");
+      box.querySelectorAll(".choice").forEach(x => x.disabled = true);
+      try {
+        const a = await Online.submit(run.m.id, qi, opts[i].id);
+        b.classList.add(a.correct ? "correct" : "wrong");
+        if (navigator.vibrate) navigator.vibrate(a.correct ? 25 : [60, 40, 60]);
+        $("mestat").textContent = a.correct ? `ถูก ${a.elapsed.toFixed(1)} วิ` : "ผิด";
+      } catch (e) { $("mestat").textContent = "ส่งไม่ทัน"; }
+    };
+    box.querySelectorAll(".choice").forEach(b => b.onclick = () => pick(+b.dataset.i));
+    onKeys(e => { if (/^[1-4]$/.test(e.key)) pick(+e.key - 1); });
+    // timer on the server's clock; after the deadline, nudge the server so a silent player can't stall the game
+    const start = new Date(run.m.q_started_at).getTime();
+    const bar = $("bar"), ladderEls = [...document.querySelectorAll("#ladder span")];
+    const tick = () => {
+      if (run.shown !== qi || run.finished) return;
+      const el = (Online.now() - start) / 1000;
+      bar.style.transform = `scaleX(${clamp(1 - el / RULES.duelSeconds, 0, 1)})`;
+      ladderEls.forEach(s => s.classList.toggle("on", +s.dataset.p === pointsFor(el) && !answered));
+      bar.parentElement.classList.toggle("danger", el >= RULES.duelSeconds - 3 && !answered);
+      if (el >= RULES.duelSeconds + 0.6) {
+        bar.parentElement.classList.remove("danger");
+        if (!answered) { answered = true; box.querySelectorAll(".choice").forEach(x => x.disabled = true); $("mestat").textContent = "หมดเวลา"; }
+        clearInterval(run.tickIv);
+        run.tickIv = setInterval(() => { if (run.m.current_q === qi && run.m.status === "active") Online.tick(run.m.id); else clearInterval(run.tickIv); }, 1500);
+        Online.tick(run.m.id);
+        return;
+      }
+      run.raf = requestAnimationFrame(tick);
+    };
+    run.raf = requestAnimationFrame(tick);
+  }
+
+  // After a question closes both answers become visible: show hits, combos and the right answer.
+  async function revealOnline(run, qi) {
+    if (qi < 0) return;
+    let rows = [];
+    try { rows = await Online.answers(run.m.id, qi); } catch (e) { return; }
+    const meId = Online.user.id, Q = run.m.questions[qi];
+    const mine = rows.find(a => a.user_id === meId), theirs = rows.find(a => a.user_id !== meId);
+    const mp = mine ? mine.points : 0, op = theirs ? theirs.points : 0;
+    const meEl = $("fme"), opEl = $("fbot");
+    if (!meEl) return;
+    showHit(meEl, mp, { t: mine ? mine.elapsed : RULES.duelSeconds });
+    showHit(opEl, op, { t: theirs ? theirs.elapsed : RULES.duelSeconds });
+    if (mp === 5 && op < 5) knock(opEl, 350);
+    if (op === 5 && mp < 5) knock(meEl, 350);
+    run.combo = mp === 5 ? run.combo + 1 : 0;
+    if (run.combo >= 2) { const c = document.createElement("div"); c.className = "combo"; c.textContent = `🔥 คอมโบ x${run.combo}!`; meEl.appendChild(c); }
+    $("botstat").textContent = theirs ? (theirs.correct ? `ถูก ${theirs.elapsed.toFixed(1)} วิ` : "ผิด") : "ไม่ได้ตอบ";
+    const w = byId[Q.t];
+    if (w) { record(w.id, !!(mine && mine.correct)); save(); }
+    // mark the right choice on the question still on screen
+    const box = $("q");
+    if (box && run.shown === qi) {
+      box.querySelectorAll(".choice").forEach((b, i) => { b.disabled = true; if (Q.c[i] === Q.t) b.classList.add("correct"); });
+    }
+    if (box && w && !box.querySelector(".feedback")) {
+      const f = document.createElement("div");
+      f.className = "feedback " + (mine && mine.correct ? "good" : "bad");
+      f.innerHTML = `<b>${disp(w)}</b> = ${esc(w.m)}`;
+      box.appendChild(f);
+    }
+  }
+
+  function finishOnline(run) {
+    go(() => {
+      screen = "result";
+      const m = run.m, me = Online.user.id;
+      const my = run.iAmP1 ? m.p1_score : m.p2_score, op = run.iAmP1 ? m.p2_score : m.p1_score;
+      const result = m.winner == null ? 0.5 : m.winner === me ? 1 : 0;
+      const before = state.rating, delta = (run.iAmP1 ? m.p1_delta : m.p2_delta) || 0;
+      state.rating = before + delta;
+      const lvBefore = level();
+      state.xp += my;
+      state.duels[result === 1 ? "w" : result === 0 ? "l" : "d"]++;
+      save(); syncRating();
+      if (result === 1) setTimeout(() => confetti(90), 250);
+      const o = run.opp;
+      app.innerHTML = `${hud()}
+        <div class="narrow">
+        <div class="card center">
+          <div class="arena">
+            <div class="fighter"><div class="who">คุณ</div>${Mascot.svg(result === 1 ? "win" : result === 0 ? "lose" : "idle", "player")}<div class="score">${my}</div></div>
+            <div class="vs">VS</div>
+            <div class="fighter"><div class="who">${cc(o.flag)} ${esc(o.name)}</div>${Mascot.svg(result === 0 ? "win" : result === 1 ? "lose" : "idle", "bot")}<div class="score">${op}</div></div>
+          </div>
+          <h2>${result === 1 ? "ชนะผู้เล่นจริง! 🏆" : result === 0 ? "แพ้ ไว้แก้มือนะ" : "เสมอ"}</h2>${levelUpHTML(lvBefore)}
+          <p class="rating-change ${delta >= 0 ? "up" : "down"}">แต้มอันดับ ${before} → <b>${state.rating}</b> (${delta >= 0 ? "+" : ""}${delta})</p>
+          <p class="muted">🌐 คะแนนและเวลาตัดสินโดยเซิร์ฟเวอร์ · +${my} XP</p>
+        </div>
+        <button class="btn violet" id="again">จับคู่อีกรอบ 🎯</button>
+        <button class="btn secondary" id="arena">กลับสนามดวล</button></div>`;
+      bindBack(renderArena);
+      $("again").onclick = () => go(renderMatchmaking);
+      $("arena").onclick = () => go(renderArena);
+    });
+  }
+
+  // keep the local rating in step with the server's (per learning language)
+  function syncRating() {
+    if (!online()) return;
+    const lang = state.lang;
+    Online.myRating(lang).then(r => { if (r && state.lang === lang && r.rating !== state.rating) { state.rating = r.rating; save(); } }).catch(() => {});
+  }
+
+  function renderMatchFound(opp, note) {
     screen = "found";
     app.innerHTML = `${hud()}
       <div class="narrow wide">
@@ -993,7 +1262,7 @@
         <div class="vs-card opp">${Mascot.svg("idle", "bot")}<b>${cc(opp.flag)} ${esc(opp.name)} <span class="botbadge">BOT</span></b><span>${league(opp.rating).icon} ${opp.rating}</span></div>
       </div>
       <div class="count" id="count">3</div>
-      <p class="muted center">ช่วงทดสอบ: ยังไม่มีเซิร์ฟเวอร์ออนไลน์ คู่แข่งจึงเป็นบอทจำลองที่จับคู่ตามแต้มของคุณ</p></div>`;
+      <p class="muted center">${esc(note || "โหมดออฟไลน์: คู่แข่งเป็นบอทฝึกซ้อมที่จับคู่ตามแต้มของคุณ")}</p></div>`;
     bindBack(renderArena);
     let c = 3;
     const step = () => {
@@ -1006,8 +1275,30 @@
   }
 
   // ---------- Leaderboard ----------
+  function renderOnlineBoard(tab) {
+    screen = "board";
+    app.innerHTML = `${hud()}
+      <div class="narrow">
+      <h2>🏆 ตารางอันดับ <span class="chip">🌐 ผู้เล่นจริง</span></h2>
+      <div class="tabs"><button class="tab ${tab === "world" ? "on" : ""}" id="tw">🌏 โลก</button><button class="tab ${tab === "th" ? "on" : ""}" id="tt">ประเทศไทย</button></div>
+      <div class="card" id="boardcard"><p class="muted">กำลังโหลดอันดับ…</p></div>
+      <button class="btn violet" id="play">จับคู่เพื่อไต่อันดับ 🎯</button></div>`;
+    bindBack(renderArena);
+    $("tw").onclick = () => go(renderLeaderboard, "world");
+    $("tt").onclick = () => go(renderLeaderboard, "th");
+    $("play").onclick = () => go(renderMatchmaking);
+    const lang = state.lang;
+    Promise.all([Online.leaderboard(lang, tab === "th" ? "TH" : null), Online.myRank(lang)]).then(([rows, rank]) => {
+      const card = $("boardcard"); if (!card || screen !== "board") return;
+      const meId = Online.user.id;
+      const list = rows.map((r, i) => `<li class="${r.id === meId ? "me" : ""} ${i < 3 ? "top" + (i + 1) : ""}"><span class="rank">${i < 3 ? ["🥇", "🥈", "🥉"][i] : i + 1}</span>${cc(r.flag)}<span class="nm">${esc(r.name)}${r.id === meId ? " (คุณ)" : ""}</span><span class="spacer"></span><span>${league(r.rating).icon}</span><b>${r.rating}</b></li>`).join("");
+      card.innerHTML = `<p class="muted">อันดับโลกของคุณ: <b>#${rank}</b> · ${ccB(LANG().cc)} ${LANG().name} · ${state.rating} แต้ม</p>
+        ${rows.length ? `<ol class="board">${list}</ol>` : `<p>ยังไม่มีใครในตารางนี้ ดวลชนะคนแรกเพื่อขึ้นอันดับ 1!</p>`}`;
+    }).catch(e => { console.warn(e); const card = $("boardcard"); if (card) card.innerHTML = `<p class="muted">โหลดอันดับไม่ได้ ลองใหม่อีกครั้ง</p>`; });
+  }
   function renderLeaderboard(tab) {
     if (!guardArena()) return;
+    if (online()) return renderOnlineBoard(tab);
     screen = "board";
     const me = { name: "คุณ", flag: "TH", rating: state.rating, me: true };
     let rows = [...LADDER_BOTS, me];
@@ -1158,7 +1449,8 @@
 
       const before = state.rating, lgBefore = league(before);
       const expected = 1 / (1 + Math.pow(10, (run.opp.rating - before) / 400));
-      const after = Math.max(Math.round(before + RULES.eloK * (result - expected)), lgBefore.floor);
+      // online players: practice bots never change the real (server) rating
+      const after = online() ? before : Math.max(Math.round(before + RULES.eloK * (result - expected)), lgBefore.floor);
       state.rating = after;
       const lvBefore = level();
       state.xp += forfeit ? 0 : run.me;
@@ -1234,7 +1526,7 @@
       <div class="wide-duel">
       <header class="hud"><button class="back" id="back" aria-label="ออก">✕</button><b>ข้อ ${run.i + 1}/${n}</b><span class="spacer"></span><span class="chip">👥 ดวลกับเพื่อน</span></header>
       <div class="card center qcard q-in">
-        <div class="prompt">${q.type === "meaning" ? "คำนี้แปลว่าอะไร?" : "เลือกคำภาษาอังกฤษของ"}</div>
+        <div class="prompt">${q.type === "meaning" ? "คำนี้แปลว่าอะไร?" : `เลือกคำภาษา${LANG().short}ของ`}</div>
         <div class="qword">${q.type === "meaning" ? disp(q.word) : esc(q.word.m)}</div>
         <div class="timer"><i id="bar"></i></div>
       </div>
@@ -1321,4 +1613,28 @@
 
   tickLives(); save();
   go(renderHome);
+
+  // ---------- Online start-up: guest sign-in, then pick the newer of local vs cloud save ----------
+  if (window.Online && Online.enabled) {
+    let lastUid = null;
+    Online.onAuth(u => {
+      const uid = u ? u.id : null;
+      if (uid !== lastUid) { lastUid = uid; if (screen === "home") go(renderHome); }
+    });
+    Online.init().then(async u => {
+      if (!u) return;
+      try {
+        const cloud = await Online.loadSave();
+        const localHasProgress = Object.keys(state.words || {}).length > 0 || Object.keys(state.prog || {}).length > 0;
+        if (cloud && cloud.data && (!localHasProgress || (cloud.data._savedAt || 0) > (state._savedAt || 0))) {
+          state = Object.assign(fresh(), cloud.data);
+          localStorage.setItem(KEY, JSON.stringify(state));
+          if (screen === "home") go(renderHome);
+        } else {
+          Online.pushSave(state);
+        }
+        syncRating();
+      } catch (e) { console.warn("cloud sync failed", e); }
+    });
+  }
 })();
