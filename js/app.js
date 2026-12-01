@@ -1,0 +1,1324 @@
+// Prototype game logic. Everything runs in the browser and saves to localStorage.
+// In the real version, answer checking, scoring, matchmaking and rating move to the server (server-authoritative).
+(() => {
+  "use strict";
+
+  // ---------- Rules (tune these after play-testing) ----------
+  const RULES = {
+    maxLives: 5,
+    regenMs: 30 * 60 * 1000,   // 1 life every 30 minutes
+    passRate: 0.8,             // pass a stage test at 80%
+    bossQuestions: 12,         // boss = mixed test of the whole world
+    hintAfterFails: 2,         // offer hint mode after this many fails on a stage
+    reviewQuestions: 5,        // review-for-life: questions asked
+    reviewNeed: 4,             // ...and correct answers needed to earn 1 life
+    duelQuestions: 10,
+    duelSeconds: 10,
+    ladder: [[2, 5], [4, 4], [6, 3], [8, 2], [10, 1]], // answered correctly within N seconds -> points
+    eloK: 32,
+    leagues: [
+      { name: "บรอนซ์", icon: "🥉", min: 0, floor: 800 },
+      { name: "เงิน", icon: "🥈", min: 1100, floor: 1100 },
+      { name: "ทอง", icon: "🥇", min: 1300, floor: 1300 },
+      { name: "แพลทินัม", icon: "💎", min: 1500, floor: 1500 }
+    ],
+    xpPerLevel: 40,
+    searchSeconds: [2, 4.5],   // simulated matchmaking wait
+    // Tutorial worlds (1-3): player picks a difficulty
+    // The setting shifts the whole difficulty curve; every level still gets harder stage by stage.
+    difficulties: [
+      { name: "ง่าย", icon: "🌱", offset: -0.15, correction: true, costsLife: false, xp: 1, desc: "เริ่มเบาๆ แล้วยากขึ้นทีละด่าน · ตอบผิดต้องแก้ตัวให้ถูกก่อนจบด่าน · ไม่เสียชีวิต" },
+      { name: "ปกติ", icon: "⚔️", offset: 0, correction: true, costsLife: true, xp: 1, desc: "ความยากไต่ระดับตามด่าน · ตอบผิดได้แก้ตัวท้ายด่าน · ตกด่านเสีย 1 ชีวิต" },
+      { name: "ยาก", icon: "🔥", offset: 0.2, correction: false, costsLife: true, xp: 2, desc: "ยากกว่าปกติทุกด่าน · ไม่มีรอบแก้ตัว · ตกด่านเสีย 1 ชีวิต · XP x2" }
+    ],
+    // Real-life worlds (4+): each lesson = new words + review of earlier words
+    realReview: 4,
+    realPassRate: 0.75
+  };
+
+  // ---------- Content: worlds -> stages (+ boss per world) ----------
+  // Worlds may list full stages, or compact lessons: ["title", "icon", "word|meaning|example|example meaning", ...]
+  const PACK = window.PACKS["en-th"];
+  const seenWords = new Set();
+  const WORLDS = PACK.worlds.map((wd, wi) => {
+    const stages = wd.stages || wd.lessons.map((l, k) => ({
+      id: `${wd.id}-${k + 1}`, title: l[0], icon: l[1],
+      words: l.slice(2).map(s => { const [w, m, ex, exm] = s.split("|"); return { w, m, ex, exm }; })
+    }));
+    stages.forEach(s => {
+      s.words = s.words.filter(w => {
+        const k = w.w.toLowerCase();
+        if (seenWords.has(k)) { console.warn("duplicate word skipped:", w.w); return false; }
+        seenWords.add(k); return true;
+      });
+    });
+    return { ...wd, stages, tutorial: !!wd.tutorial, hue: wd.hue ?? (wi * 47) % 360 };
+  });
+  const STAGES = [], ALL = [];
+  WORLDS.forEach((wd, wi) => {
+    const worldWords = [];
+    wd.stages.forEach(s => {
+      const si = STAGES.length;
+      const words = s.words.map(w => { const o = { ...w, id: s.id + ":" + w.w, si, wi }; ALL.push(o); worldWords.push(o); return o; });
+      STAGES.push({ id: s.id, title: s.title, icon: s.icon, wi, kind: "lesson", words });
+    });
+    STAGES.push({ id: wd.id + "-boss", title: wd.boss.title, icon: wd.boss.icon, wi, kind: "boss", words: worldWords });
+  });
+  // Position of every stage inside its world, used by the difficulty curve
+  STAGES.forEach(st => {
+    const inWorld = STAGES.filter(x => x.wi === st.wi);
+    st.k = inWorld.indexOf(st); st.n = inWorld.length;
+    // breathers: the first stage after a boss, and every 4th stage — the curve dips there on purpose
+    st.breather = st.kind !== "boss" && ((st.k === 0 && st.wi > 0) || st.k % 4 === 3);
+  });
+  const byId = Object.fromEntries(ALL.map(w => [w.id, w]));
+
+  // ---------- Languages: every word carries US English, UK English, Chinese and Thai ----------
+  // Extra forms come from packs/extra-*.js: WORD_EXTRA["elevator"] = "电梯|diàntī|lift" (zh | pinyin | UK | US override)
+  const EXTRA = window.WORD_EXTRA || {};
+  let missingZh = 0;
+  ALL.forEach(w => {
+    const e = EXTRA[w.w];
+    if (!e) { missingZh++; return; }
+    const [zh, py, uk, us] = e.split("|");
+    w.zh = zh; w.py = py;
+    if (uk) w.uk = uk;
+    if (us) w.us = us;
+  });
+  if (missingZh) console.warn("words without Chinese:", missingZh);
+  const LANGS = {
+    "en-US": { name: "อังกฤษ (อเมริกัน)", short: "อังกฤษ", cc: "US", tts: "en-US", form: w => w.us || w.w },
+    "en-GB": { name: "อังกฤษ (บริติช)", short: "อังกฤษ", cc: "UK", tts: "en-GB", form: w => w.uk || w.w },
+    "zh": { name: "จีนกลาง", short: "จีน", cc: "CN", tts: "zh-CN", form: w => w.zh }
+  };
+  const LANG = () => LANGS[state.lang] || LANGS["en-US"];
+  const isZh = () => state.lang === "zh";
+  const T = w => LANG().form(w) || w.w;              // the word in the language being learned
+  const hasForm = w => !!LANG().form(w);
+  const stripPy = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/v/g, "u").replace(/[\s'’-]/g, "");
+  function typedOK(input, w) {
+    if (isZh()) { const a = input.trim(); return a === w.zh || (!!w.py && stripPy(a) === stripPy(w.py)); }
+    return norm(input) === norm(T(w));
+  }
+  // word as shown on screen; Chinese gets pinyin underneath when the stage is easy enough
+  const disp = (w, showPy = true) => esc(T(w)) + (isZh() && showPy && w.py ? `<span class="py">${esc(w.py)}</span>` : "");
+  // All four forms of a word in one row; each one can be tapped to hear it in its own accent
+  const ccB = code => `<span class="cc cc-${code}">${code}</span>`;
+  function formsLine(w, big = false) {
+    const us = w.us || w.w, uk = w.uk || w.w, differs = uk !== us;
+    return `<div class="forms${big ? " big" : ""}">
+      <button class="form ${state.lang === "en-US" ? "cur" : ""}" data-say="${esc(us)}" data-lang="en-US">${ccB("US")} ${esc(us)}</button>
+      <button class="form ${state.lang === "en-GB" ? "cur" : ""} ${differs ? "differs" : ""}" data-say="${esc(uk)}" data-lang="en-GB">${ccB("UK")} ${esc(uk)}${differs ? ` <i>ต่างจาก US</i>` : ""}</button>
+      ${w.zh ? `<button class="form ${isZh() ? "cur" : ""}" data-say="${esc(w.zh)}" data-lang="zh-CN">${ccB("CN")} ${esc(w.zh)} <small>${esc(w.py || "")}</small></button>` : ""}
+      <span class="form">${ccB("TH")} ${esc(w.m)}</span>
+    </div>`;
+  }
+  document.addEventListener("click", e => { const b = e.target.closest(".form[data-say]"); if (b) speak(b.dataset.say, b.dataset.lang); });
+  // Progress is kept per language; these fields are swapped in and out when the player switches
+  const PER_LANG = ["passed", "fails", "stars", "best", "words", "missed", "rating", "duels", "endless"];
+  const blankLang = () => ({ passed: {}, fails: {}, stars: {}, best: {}, words: {}, missed: [], rating: 1000, duels: { w: 0, l: 0, d: 0 }, endless: 0 });
+  function switchLang(code) {
+    if (code === state.lang || !LANGS[code]) return;
+    state.prog = state.prog || {};
+    state.prog[state.lang] = Object.fromEntries(PER_LANG.map(k => [k, state[k]]));
+    Object.assign(state, blankLang(), state.prog[code] || {});
+    state.lang = code;
+    save();
+  }
+  const TUTORIAL_COUNT = WORLDS.filter(w => w.tutorial).length;
+  // The arena opens once the whole tutorial (worlds 1-3) is cleared
+  const BASICS_BOSS = WORLDS[TUTORIAL_COUNT - 1].id + "-boss";
+
+  // ---------- State ----------
+  const KEY = "mochi-proto-v1";
+  const fresh = () => ({ lives: RULES.maxLives, lifeTs: null, xp: 0, difficulty: 1, lang: "en-US", prog: {}, rating: 1000, passed: {}, fails: {}, stars: {}, best: {}, words: {}, missed: [], duels: { w: 0, l: 0, d: 0 }, endless: 0 });
+  let state;
+  try { state = Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY) || "{}")); } catch { state = fresh(); }
+  const save = () => localStorage.setItem(KEY, JSON.stringify(state));
+
+  // ---------- Helpers ----------
+  const app = document.getElementById("app");
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+  const norm = s => s.toLowerCase().trim().replace(/[.!?,]/g, "").replace(/\s+/g, " ");
+  const mmss = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+
+  let cleanups = [];
+  let screen = "home";
+  const onLeave = fn => cleanups.push(fn);
+  const later = (fn, ms) => { const t = setTimeout(fn, ms); onLeave(() => clearTimeout(t)); return t; };
+  function go(fn, ...args) {
+    cleanups.forEach(f => f()); cleanups = []; window.scrollTo(0, 0);
+    fn(...args);
+    // replay the screen-entrance animation (live duels animate only their question card)
+    app.classList.remove("enter"); void app.offsetWidth;
+    if (screen !== "duel") app.classList.add("enter");
+  }
+  function onKeys(handler) { document.addEventListener("keydown", handler); onLeave(() => document.removeEventListener("keydown", handler)); }
+
+  function speak(text, lang) {
+    if (!("speechSynthesis" in window) || !text) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = lang || LANG().tts; u.rate = 0.9;
+    const v = speechSynthesis.getVoices().find(v => v.lang.replace("_", "-").toLowerCase().startsWith(u.lang.toLowerCase()));
+    if (v) u.voice = v;
+    speechSynthesis.speak(u);
+  }
+
+  // ---------- Effects ----------
+  function confetti(n = 70) {
+    const box = document.createElement("div");
+    box.className = "confetti";
+    const colors = ["#ff7a59", "#ffb72b", "#2bb673", "#7c5cff", "#6cc4ff", "#ff9f9f"];
+    for (let i = 0; i < n; i++) {
+      const c = document.createElement("i");
+      c.style.left = rand(0, 100) + "vw";
+      c.style.background = colors[i % colors.length];
+      c.style.animationDuration = rand(1.6, 3.2) + "s";
+      c.style.animationDelay = rand(0, 0.5) + "s";
+      c.style.setProperty("--dx", rand(-120, 120) + "px");
+      c.style.setProperty("--rot", rand(-720, 720) + "deg");
+      if (i % 3 === 0) c.style.borderRadius = "50%";
+      box.appendChild(c);
+    }
+    document.body.appendChild(box);
+    setTimeout(() => box.remove(), 4200);
+  }
+  function flashHeart(kind) {
+    const spans = document.querySelectorAll("[data-hearts] span");
+    const idx = kind === "lost" ? state.lives : state.lives - 1;
+    if (spans[idx]) spans[idx].classList.add(kind === "lost" ? "just-lost" : "just-got");
+  }
+  const levelUpHTML = before => level() > before ? `<div class="levelup">LEVEL UP! Lv ${level()} ⭐</div>` : "";
+  function bump(el, cls = "bump") { if (!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+
+  // ---------- Lives ----------
+  function tickLives() {
+    if (state.lives >= RULES.maxLives) { state.lifeTs = null; return; }
+    if (!state.lifeTs) state.lifeTs = Date.now();
+    const n = Math.floor((Date.now() - state.lifeTs) / RULES.regenMs);
+    if (n > 0) {
+      state.lives = Math.min(RULES.maxLives, state.lives + n);
+      state.lifeTs = state.lives >= RULES.maxLives ? null : state.lifeTs + n * RULES.regenMs;
+    }
+  }
+  function loseLife() { state.lives = Math.max(0, state.lives - 1); if (!state.lifeTs) state.lifeTs = Date.now(); save(); }
+  function gainLife() { state.lives = Math.min(RULES.maxLives, state.lives + 1); if (state.lives >= RULES.maxLives) state.lifeTs = null; save(); }
+  const heartsHTML = () => Array.from({ length: RULES.maxLives }, (_, i) => `<span class="${i < state.lives ? "" : "off"}">❤️</span>`).join("");
+  const regenText = () => state.lives >= RULES.maxLives ? "เต็ม" : "+1 ใน " + mmss(RULES.regenMs - (Date.now() - state.lifeTs));
+
+  setInterval(() => {
+    const before = state.lives;
+    tickLives();
+    if (state.lives !== before) {
+      save();
+      if (screen === "home") go(renderHome);
+      document.querySelectorAll("[data-hearts]").forEach(e => e.innerHTML = heartsHTML());
+      document.querySelectorAll("[data-hcount]").forEach(e => e.textContent = state.lives);
+      flashHeart("got");
+    }
+    document.querySelectorAll("[data-regen]").forEach(e => e.textContent = regenText());
+  }, 1000);
+
+  // ---------- Progress ----------
+  function record(wordId, correct) {
+    const r = state.words[wordId] || (state.words[wordId] = { c: 0, x: 0, days: [] });
+    r.last = Date.now();
+    if (correct) {
+      r.c++;
+      if (!r.days.includes(today())) r.days.push(today());
+      state.missed = state.missed.filter(id => id !== wordId);
+    } else {
+      r.x++;
+      if (!state.missed.includes(wordId)) state.missed.push(wordId);
+    }
+  }
+  // "Really remembered" = correct on at least 2 different days
+  const mastered = () => ALL.filter(w => (state.words[w.id]?.days.length || 0) >= 2).length;
+  const learnedWords = () => ALL.filter(w => state.words[w.id]);
+  const passedWords = () => ALL.filter(w => state.passed[STAGES[w.si].id]);
+  const level = () => 1 + Math.floor(state.xp / RULES.xpPerLevel);
+  const league = r => RULES.leagues.slice().reverse().find(l => r >= l.min);
+  const nextLeague = r => RULES.leagues.find(l => l.min > r);
+  const unlocked = i => i === 0 || !!state.passed[STAGES[i - 1].id];
+  const arenaOpen = () => !!state.passed[BASICS_BOSS];
+  const basicsProgress = () => { const st = STAGES.filter(s => s.wi < TUTORIAL_COUNT); return [st.filter(s => state.passed[s.id]).length, st.length]; };
+  const isTutorial = st => !st.endless && WORLDS[st.wi].tutorial;
+  const diffOf = st => isTutorial(st) ? RULES.difficulties[state.difficulty] : RULES.difficulties[1];
+
+  // ---------- Difficulty curve ----------
+  // t in [0,1]: rises across worlds and within each world, peaks at bosses, dips at breather stages.
+  function curveRaw(st) {
+    // endless: stays near the top, rising over each block of 10 with its own breathers
+    if (st.endless) return 0.72 + 0.25 * ((st.k % 10) / 9) + (st.kind === "boss" ? 0.05 : 0) - (st.breather ? 0.15 : 0);
+    const world = st.wi / Math.max(1, WORLDS.length - 1);
+    const pos = st.k / Math.max(1, st.n - 1);
+    let t = 0.15 + 0.55 * world + 0.3 * pos;
+    if (st.kind === "boss") t += 0.12;
+    if (st.breather) t -= 0.12;
+    return t;
+  }
+  const intensity = st => clamp(curveRaw(st) + diffOf(st).offset, 0, 1);
+  // Everything a test needs, derived from t. Low t = recognise; high t = recall + tricky distractors.
+  function paramsOf(st) {
+    const t = intensity(st);
+    return {
+      t,
+      typing: t < 0.15 ? 0 : t < 0.35 ? 0.15 : t < 0.55 ? 0.25 : t < 0.75 ? 0.35 : 0.5,
+      listen: t < 0.1 ? 0.3 : 0.25,
+      reverse: t < 0.3 ? 0 : t < 0.6 ? 0.2 : 0.3,
+      removeWrong: t < 0.12 ? 1 : 0,       // only the gentlest stages drop a wrong option
+      typeHint: t < 0.45,                  // early typing shows first letter + length
+      near: t >= 0.4,                      // harder stages pick look-alike distractors from the same lesson
+      passRate: clamp(Math.round((0.7 + 0.2 * t) * 20) / 20, 0.7, 0.9),
+      xpMul: 1 + Math.round(t * 2)
+    };
+  }
+  const passRateOf = st => paramsOf(st).passRate;
+  const pips = t => { const n = 1 + Math.round(t * 4); return "●".repeat(n) + "○".repeat(5 - n); };
+  const worldStyle = wd => wd.theme ? "" : `--wb1:hsl(${wd.hue} 68% 52%);--wb2:hsl(${(wd.hue + 40) % 360} 78% 62%);--w1:hsl(${wd.hue} 80% 96%);--w2:hsl(${(wd.hue + 40) % 360} 85% 95%)`;
+  const starsFor = (c, n) => c === n ? 3 : c / n >= 0.9 ? 2 : 1;
+  const starsHTML = n => [1, 2, 3].map(i => `<b class="${i <= n ? "on" : ""}">★</b>`).join("");
+
+  // ---------- Questions ----------
+  // types: meaning (word -> Thai), reverse (Thai -> word), listen (audio -> word), type (Thai -> type word)
+  // Two words "overlap" if they share a meaning part (e.g. "ใบเสร็จ" and "ใบเสร็จ / เช็กบิล"); never offer both as choices.
+  const parts = m => m.split("/").map(s => s.trim());
+  const overlaps = (a, b) => parts(a.m).some(p => parts(b.m).includes(p));
+  // Returns 3 wrong WORDS (not strings), so the screen can show pinyin with each Chinese choice.
+  function pickDistractors(word, val, closeOnes = true) {
+    const ok = w => w.id !== word.id && hasForm(w);
+    const near = shuffle(ALL.filter(w => ok(w) && w.si === word.si));
+    const world = shuffle(ALL.filter(w => ok(w) && w.wi === word.wi && w.si !== word.si));
+    const other = shuffle(ALL.filter(w => ok(w) && w.wi !== word.wi)).slice(0, 40);
+    const order = closeOnes ? [...near, ...world, ...other] : [...other, ...world, ...near];
+    const out = [];
+    for (const w of order) {
+      if (val(w) !== val(word) && !overlaps(w, word) && !out.some(o => val(o) === val(w))) out.push(w);
+      if (out.length === 3) break;
+    }
+    return out;
+  }
+  function buildQ(word, type, hint = false, removeWrong = 0, p = null) {
+    const val = type === "meaning" ? (w => w.m) : T;
+    const q = { word, type, hint, answer: val(word), typeHint: hint || !!(p && p.typeHint),
+      showPy: !p || p.t < 0.5 };  // Chinese: pinyin is shown on easier stages only
+    if (type !== "type") {
+      const wrong = pickDistractors(word, val, p ? p.near : true);
+      const opts = shuffle([word, ...wrong]);
+      q.choices = opts.map(val);
+      q.choiceWords = opts;
+      q.removed = shuffle(wrong).slice(0, hint ? 2 : removeWrong).map(val);
+    }
+    return q;
+  }
+  // difficulty ramps: recognise -> listen -> recall (typing last)
+  // Question mix from the curve; typing (real recall) always comes last so each test ramps up inside too.
+  function typesFor(n, p) {
+    const nT = Math.round(n * p.typing), nL = Math.round(n * p.listen), nR = Math.round(n * p.reverse);
+    const nM = Math.max(0, n - nT - nL - nR);
+    return [...shuffle([...Array(nM).fill("meaning"), ...Array(nL).fill("listen"), ...Array(nR).fill("reverse")]), ...Array(nT).fill("type")].slice(0, n);
+  }
+
+  function questionHTML(q, { trap = false } = {}) {
+    const w = q.word, L = LANG();
+    let head = "";
+    const langTag = `<span class="cc cc-${L.cc}">${L.cc}</span>`;
+    if (q.type === "meaning") head = `<div class="prompt">${langTag} คำนี้แปลว่าอะไร?</div><div class="row"><div class="qword">${disp(w, q.showPy)}</div><button class="speak" data-say="${esc(T(w))}" aria-label="ฟังเสียง">🔊</button></div>`;
+    if (q.type === "reverse") head = `<div class="prompt">${langTag} เลือกคำภาษา${L.short}ของ</div><div class="qword">${esc(w.m)}</div>`;
+    if (q.type === "listen") head = `<div class="prompt">${langTag} ฟังแล้วเลือกคำที่ได้ยิน</div><div class="row" style="margin:8px 0 16px"><button class="speak" style="width:72px;height:72px;font-size:32px" data-say="${esc(T(w))}" aria-label="ฟังอีกครั้ง">🔊</button><span class="muted">กดเพื่อฟังอีกครั้ง</span></div>`;
+    if (q.type === "type") head = `<div class="prompt">${langTag} พิมพ์คำภาษา${L.short}ของ</div><div class="qword">${esc(w.m)}</div>`;
+    const tags = (trap ? `<div class="trap">⚠️ กับดัก: คำที่เคยพลาด</div> ` : "") + (q.hint ? `<div class="hint">💡 โหมดใบ้</div>` : "");
+    let body;
+    if (q.type === "type") {
+      const key = isZh() ? stripPy(w.py || "") : T(w);
+      const hintText = q.typeHint ? `<p class="muted">💡 ขึ้นต้นด้วย “${esc(key[0] || "")}” · ${key.length} ตัวอักษร${isZh() ? " (พินอิน)" : ""}</p>` : "";
+      const ph = isZh() ? "พิมพ์พินอิน (ไม่ต้องใส่วรรณยุกต์) หรือตัวจีน แล้วกด Enter" : "พิมพ์คำตอบ แล้วกด Enter";
+      body = `${hintText}<input class="typebox" id="typein" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${ph}"><button class="btn" id="typego">ส่งคำตอบ</button>`;
+    } else {
+      const pyOf = i => isZh() && q.type !== "meaning" && q.showPy && q.choiceWords[i].py ? `<small class="py">${esc(q.choiceWords[i].py)}</small>` : "";
+      body = `<div class="choices">${q.choices.map((c, i) => `<button class="choice ${q.removed.includes(c) ? "removed" : ""}" data-i="${i}"><kbd>${i + 1}</kbd><span class="ctext">${esc(c)}${pyOf(i)}</span></button>`).join("")}</div>`;
+    }
+    return `<div class="card qcard">${tags}${head}${body}</div>`;
+  }
+
+  // Wire up a rendered question. onAnswer(correct) fires exactly once. Keys 1-4 pick a choice.
+  function bindQuestion(root, q, onAnswer) {
+    let done = false;
+    root.querySelectorAll("[data-say]").forEach(b => b.onclick = () => speak(b.dataset.say));
+    if (q.type === "listen" || q.type === "meaning") setTimeout(() => speak(T(q.word)), 250);
+    const finish = correct => {
+      if (done) return; done = true;
+      if (navigator.vibrate) navigator.vibrate(correct ? 25 : [60, 40, 60]); // phones: short buzz = right, double buzz = wrong
+      onAnswer(correct);
+    };
+    if (q.type === "type") {
+      const inp = root.querySelector("#typein"), btn = root.querySelector("#typego");
+      inp.focus();
+      const submit = () => {
+        if (done || !inp.value.trim()) return;
+        const ok = typedOK(inp.value, q.word);
+        inp.disabled = true; btn.disabled = true;
+        inp.classList.add(ok ? "right" : "wrong");
+        finish(ok);
+      };
+      btn.onclick = submit;
+      inp.onkeydown = e => { if (e.key === "Enter") submit(); };
+    } else {
+      root.querySelectorAll(".choice").forEach(b => b.onclick = () => {
+        if (done) return;
+        const ok = q.choices[+b.dataset.i] === q.answer;
+        revealChoices(root, q, b);
+        finish(ok);
+      });
+      onKeys(e => {
+        if (done || !/^[1-4]$/.test(e.key)) return;
+        const b = root.querySelector(`.choice[data-i="${+e.key - 1}"]`);
+        if (b && !b.classList.contains("removed")) b.click();
+      });
+    }
+    return { lock: () => { done = true; revealChoices(root, q); const i = root.querySelector("#typein"); if (i) i.disabled = true; } };
+  }
+  function revealChoices(root, q, picked) {
+    root.querySelectorAll(".choice").forEach(b => {
+      b.disabled = true;
+      if (q.choices[+b.dataset.i] === q.answer) b.classList.add("correct");
+      else if (b === picked) b.classList.add("wrong");
+    });
+  }
+
+  // ---------- Header ----------
+  function hud(back = true) {
+    const into = state.xp % RULES.xpPerLevel;
+    return `
+    <header class="hud">
+      ${back ? `<button class="back" id="back" aria-label="กลับ">←</button>` : `<div class="logo">🥟 โมจิ<span>ดวลคำศัพท์</span></div>`}
+      <span class="spacer"></span>
+      <span class="chip langchip" title="ภาษาที่เรียน">${ccB(LANG().cc)} <span class="ln">${LANG().name}</span></span>
+      <span class="chip lifechip"><span class="hearts" data-hearts>${heartsHTML()}</span><span class="hcount">❤️ <b data-hcount>${state.lives}</b></span><span class="muted hregen" data-regen>${regenText()}</span></span>
+      <span class="chip lvchip">⭐ Lv ${level()}<span class="xpbar"><i style="width:${into / RULES.xpPerLevel * 100}%"></i></span></span>
+      <span class="chip rankchip">${arenaOpen() ? `${league(state.rating).icon} ${state.rating}` : `🔒<span class="rt"> อันดับ</span>`}</span>
+    </header>`;
+  }
+  const bindBack = (fn = renderHome) => { const b = $("back"); if (b) b.onclick = () => go(fn); };
+
+  // ---------- Home: world map + side panel ----------
+  // ---------- Map: every world joined into one long path, then the endless path ----------
+  const XS = [50, 76, 50, 24], GAP = 116, TOP = 56;
+  function pathHTML(nodes, doneCount, extraCls = "") {
+    const n = nodes.length;
+    const pos = nodes.map((_, k) => ({ x: XS[k % 4], y: TOP + k * GAP }));
+    const H = TOP + (n - 1) * GAP + 84;
+    const seg = upto => pos.slice(0, upto + 1).map((p, k) => k === 0 ? `M${p.x} ${p.y}` : `C${pos[k - 1].x} ${pos[k - 1].y + GAP / 2} ${p.x} ${p.y - GAP / 2} ${p.x} ${p.y}`).join(" ");
+    return `<div class="path ${extraCls}" style="height:${H}px">
+      <svg class="path-svg" viewBox="0 0 100 ${H}" preserveAspectRatio="none" aria-hidden="true">
+        <path class="trail" d="${seg(n - 1)}"/>${doneCount > 0 ? `<path class="trail-done" d="${seg(Math.min(doneCount, n - 1))}"/>` : ""}
+      </svg>
+      ${nodes.map((html, k) => html.replace("__POS__", `left:${pos[k].x}%;top:${pos[k].y}px`)).join("")}
+    </div>`;
+  }
+  function nodeHTML(s, { cls, data, isCurrent, open, wd }) {
+    const best = state.best[s.id];
+    return `<button class="node ${cls}" ${data} style="__POS__" aria-label="${s.kind === "boss" ? "บอส" : "ด่าน"} ${esc(s.title)}">
+        ${open ? s.icon : "🔒"}
+        ${s.breather && open ? `<span class="breath" title="ด่านพักหายใจ">🍃</span>` : ""}
+        <span class="lbl">${esc(s.title)}${open ? `<span class="pips" title="ความยาก">${pips(intensity(s))}</span>` : ""}${state.passed[s.id] ? `<span class="stars">${starsHTML(state.stars[s.id] || 1)}${wd && wd.tutorial && best != null ? ` <i class="dbadge d${best}">${RULES.difficulties[best].icon}</i>` : ""}</span>` : ""}</span>
+        ${isCurrent ? `<span class="go-tag">เริ่ม!</span>` : ""}
+      </button>`;
+  }
+  function worldHTML(wd, wi, current) {
+    const items = STAGES.map((s, i) => ({ s, i })).filter(x => x.s.wi === wi);
+    const n = items.length, done = items.filter(x => state.passed[x.s.id]).length;
+    const locked = !unlocked(items[0].i);
+    const nodes = items.map(({ s, i }) => nodeHTML(s, {
+      cls: [s.kind === "boss" ? "boss" : "", state.passed[s.id] ? "passed" : "", unlocked(i) ? "" : "locked", i === current ? "current" : ""].join(" "),
+      data: `data-si="${i}"`, isCurrent: i === current, open: unlocked(i), wd
+    }));
+    const sub = wd.tutorial ? `ฝึกสอน · ระดับ${RULES.difficulties[state.difficulty].name} · ` : `คำที่ใช้จริง · `;
+    return `
+      <div class="world ${wd.theme ? "theme-" + wd.theme : ""} ${locked ? "locked" : ""}" id="world-${wi}" style="${worldStyle(wd)}">
+        <div class="world-banner">
+          <span class="wicon">${wd.icon}</span>
+          <div><div class="wtitle">โลก ${wi + 1} · ${esc(wd.title)}</div>
+          <div class="wsub">${sub}${done}/${n} ด่าน</div></div>
+          <span class="spacer"></span>${locked ? `<span class="wlock">🔒</span>` : done === n ? `<span class="wdone">✔ สำเร็จ</span>` : ""}
+        </div>
+        ${pathHTML(nodes, done)}
+      </div>`;
+  }
+
+  // ---------- Endless path (after all authored stages) ----------
+  const ENDLESS_ICONS = ["♾️", "🎲", "🧭", "🎯", "🪐", "🌋", "🏝️", "🚀", "🎪"];
+  const ENDLESS_BOSSES = ["🌀", "🦑", "🌪️", "🧞", "🐲", "🦖"];
+  function endlessStage(k) {
+    const boss = (k + 1) % 10 === 0, breather = !boss && k % 5 === 2;
+    return { id: "e" + k, k, endless: true, wi: WORLDS.length, kind: boss ? "boss" : "lesson", breather,
+      title: boss ? `บอสไม่รู้จบ #${(k + 1) / 10}` : `ไม่รู้จบ ${k + 1}`,
+      icon: boss ? ENDLESS_BOSSES[((k + 1) / 10 - 1) % ENDLESS_BOSSES.length] : ENDLESS_ICONS[k % ENDLESS_ICONS.length] };
+  }
+  const endlessOpen = () => STAGES.every(s => state.passed[s.id]);
+  function endlessHTML() {
+    const open = endlessOpen(), done = state.endless || 0;
+    const from = Math.max(0, done - 3);
+    const nodes = Array.from({ length: 12 }, (_, j) => {
+      const s = endlessStage(from + j), k = s.k;
+      const isCur = open && k === done, can = open && k <= done;
+      return nodeHTML(s, { cls: [s.kind === "boss" ? "boss" : "", k < done ? "passed" : "", can ? "" : "locked", isCur ? "current" : ""].join(" "), data: `data-ek="${k}"`, isCurrent: isCur, open: can });
+    });
+    return `
+      <div class="world endless ${open ? "" : "locked"}" id="world-endless" style="--wb1:#3b2a7a;--wb2:#c13bff;--w1:#f1ecff;--w2:#ffeefb">
+        <div class="world-banner">
+          <span class="wicon">♾️</span>
+          <div><div class="wtitle">เส้นทางไม่รู้จบ</div>
+          <div class="wsub">${open ? `ผ่านแล้ว ${done} ด่าน · ทบทวนคำทั้งหมดแบบไม่มีวันหมด เน้นคำที่เคยพลาดและคำที่ไม่ได้เจอนาน` : `ผ่านครบ ${STAGES.length} ด่านเพื่อเปิด · เล่นต่อได้ไม่มีที่สิ้นสุด`}</div></div>
+          <span class="spacer"></span>${open ? "" : `<span class="wlock">🔒</span>`}
+        </div>
+        ${pathHTML(nodes, Math.max(0, done - from))}
+      </div>`;
+  }
+
+  function arenaCardHTML() {
+    if (arenaOpen()) {
+      const lg = league(state.rating);
+      return `<div class="card arena-card open">
+        <div class="row"><h3>⚔️ สนามดวล</h3><span class="spacer"></span><span class="chip">${lg.icon} ${lg.name} ${state.rating}</span></div>
+        <p class="muted">ตอบไวและถูกได้มากกว่า · จับคู่ตามแต้มอันดับ · แยกอันดับตามภาษา</p>
+        <button class="btn violet" id="arena">เข้าสนามดวล</button></div>`;
+    }
+    const [d, n] = basicsProgress();
+    return `<div class="card arena-card lockedcard">
+      <div class="row"><h3>🔒 สนามดวล</h3></div>
+      <p>ผ่าน <b>โลกฝึกสอน 1–${TUTORIAL_COUNT}</b> ให้ครบ รวมบอส เพื่อปลดล็อก (ระดับไหนก็ได้)</p>
+      <div class="row"><div class="progress"><i style="width:${d / n * 100}%"></i></div><b>${d}/${n}</b></div>
+      <ul class="unlock-list"><li>🎯 จับคู่จัดอันดับ</li><li>👥 ดวลกับเพื่อนข้าง ๆ</li><li>🏆 ตารางอันดับโลก</li></ul></div>`;
+  }
+  function langCardHTML() {
+    return `<div class="card langcard">
+      <div class="row"><h3>🌐 ภาษาที่เรียน</h3></div>
+      <div class="langs">${Object.entries(LANGS).map(([code, L]) => `<button class="lang ${code === state.lang ? "on" : ""}" data-lang="${code}">${ccB(L.cc)} ${L.name}</button>`).join("")}</div>
+      <p class="muted">ทุกคำมีครบ ${ccB("US")} ${ccB("UK")} ${ccB("CN")} ${ccB("TH")} · ความคืบหน้าแยกตามภาษา</p>
+    </div>`;
+  }
+
+  // Jump bar: tap a world to scroll to it on the long map
+  function worldNavHTML() {
+    const chip = (wd, wi) => {
+      const items = STAGES.filter(s => s.wi === wi);
+      const done = items.filter(s => state.passed[s.id]).length;
+      const locked = !unlocked(STAGES.indexOf(items[0]));
+      return `<button class="wchip ${locked ? "locked" : ""} ${done === items.length ? "done" : ""}" data-wi="${wi}" style="${worldStyle(wd)}" title="${esc(wd.title)}">
+        <span class="wc-ico">${locked ? "🔒" : wd.icon}</span><span class="wc-n">${wi + 1}</span>
+        <span class="wc-bar"><i style="width:${done / items.length * 100}%"></i></span></button>`;
+    };
+    const tut = WORLDS.map((wd, wi) => wd.tutorial ? chip(wd, wi) : "").join("");
+    const real = WORLDS.map((wd, wi) => wd.tutorial ? "" : chip(wd, wi)).join("");
+    const passedAll = STAGES.filter(s => state.passed[s.id]).length;
+    return `<div class="card wnav">
+      <div class="wnav-group"><div class="wnav-h">🎓 ฝึกสอนพื้นฐาน</div><div class="wchips">${tut}</div></div>
+      <div class="wnav-group"><div class="wnav-h">🌍 คำศัพท์ใช้จริง <span class="muted">ผ่านแล้ว ${passedAll}/${STAGES.length} ด่าน + ♾️ ${state.endless || 0}</span></div>
+        <div class="wchips">${real}<button class="wchip endless-chip ${endlessOpen() ? "" : "locked"}" data-wi="endless" title="เส้นทางไม่รู้จบ"><span class="wc-ico">♾️</span><span class="wc-n">∞</span></button></div></div>
+      <button class="btn secondary jump-cur" id="jumpcur">📍 ไปด่านปัจจุบัน</button>
+    </div>`;
+  }
+  function difficultyHTML() {
+    return `<div class="card diffcard">
+      <div class="row"><b>🎚️ ระดับความยากของโลกฝึกสอน</b></div>
+      <p class="muted" style="margin:4px 0 0">ทุกระดับยากขึ้นตามด่าน (●○○○○ → ●●●●●) และมีด่าน 🍃 พักหายใจคั่นเป็นระยะ ระดับที่เลือกจะเลื่อนความยากทั้งเส้นขึ้นหรือลง</p>
+      <div class="diffs">${RULES.difficulties.map((d, i) => `<button class="diff d${i} ${i === state.difficulty ? "on" : ""}" data-d="${i}"><span class="di">${d.icon}</span><b>${d.name}</b><span>${d.desc}</span></button>`).join("")}</div>
+    </div>`;
+  }
+
+  function renderHome() {
+    screen = "home";
+    tickLives();
+    const current = STAGES.findIndex((s, i) => unlocked(i) && !state.passed[s.id]);
+    const canReview = state.lives < RULES.maxLives && learnedWords().length >= 4;
+    const [bd, bn] = basicsProgress();
+    const msg = state.lives === 0 ? "ชีวิตหมดแล้ว! ทบทวนคำเพื่อแลกชีวิต หรือรอสักพักนะ"
+      : current === -1 ? `ผ่านครบ ${STAGES.length} ด่านแล้ว! เส้นทางไม่รู้จบเปิดแล้ว ♾️ ผ่านไป ${state.endless || 0} ด่าน`
+      : !state.words[ALL[0].id] ? `สวัสดี! ฉันชื่อโมจิ มาเรียน${LANG().name}ด้วยกันนะ แตะด่านแรกได้เลย`
+      : !arenaOpen() ? `อีก ${bn - bd} ด่านจะปลดล็อกสนามดวล! ด่านต่อไป: ${STAGES[current].title} ${STAGES[current].icon}`
+      : `ด่านต่อไป: ${STAGES[current].title} ${STAGES[current].icon}`;
+    const worlds = WORLDS.map((wd, wi) => worldHTML(wd, wi, current)).join(`<div class="w-link"></div>`);
+    app.innerHTML = `
+      ${hud(false)}
+      <div class="home-grid">
+        <section class="worlds">
+          ${worldNavHTML()}
+          ${difficultyHTML()}
+          <div class="longmap">${worlds}<div class="w-link"></div>${endlessHTML()}</div>
+        </section>
+        <aside class="side" id="side">
+          <div class="sheet-head"><b>เมนู</b><span class="spacer"></span><button class="back" id="closesheet" aria-label="ปิด">✕</button></div>
+          <div class="card hero">${Mascot.svg(state.lives === 0 ? "lose" : "idle")}<div class="bubble">${esc(msg)}</div></div>
+          ${langCardHTML()}
+          ${arenaCardHTML()}
+          <div class="card">
+            <div class="row"><h3>💗 ชีวิต</h3><span class="spacer"></span><span class="hearts" data-hearts>${heartsHTML()}</span></div>
+            <p class="muted">สอบด่านไม่ผ่านเสีย 1 ดวง · ฟื้นเอง <span data-regen>${regenText()}</span></p>
+            <button class="btn secondary" id="review" ${canReview ? "" : "disabled"}>ทบทวนคำแลกชีวิต</button>
+          </div>
+          <div class="card">
+            <div class="row"><b>จำได้จริง</b><span class="spacer"></span><b>${mastered()} / ${ALL.length} คำ</b></div>
+            <div class="progress"><i style="width:${mastered() / ALL.length * 100}%"></i></div>
+            <p class="muted">นับเมื่อตอบถูกใน 2 วันที่ต่างกัน · คำที่เคยพลาด ${state.missed.length} คำจะกลับมาเป็นกับดัก</p>
+            <p class="muted">⭐ ${Object.values(state.stars).reduce((a, b) => a + b, 0)}/${STAGES.length * 3} ดาว · XP ${state.xp} · ดวล ชนะ ${state.duels.w} แพ้ ${state.duels.l}</p>
+          </div>
+          <p class="center"><button class="back" id="reset" style="font-size:13px">ล้างข้อมูลทดลอง</button></p>
+        </aside>
+      </div>
+      <nav class="bottom-nav" aria-label="เมนูหลัก">
+        <button id="bn-map" class="on"><span>🗺️</span>แผนที่</button>
+        <button id="bn-duel"><span>${arenaOpen() ? "⚔️" : "🔒"}</span>ดวล</button>
+        <button id="bn-review" ${canReview ? "" : "disabled"}><span>💗</span>ทบทวน</button>
+        <button id="bn-me"><span>${ccB(LANG().cc)}</span>ฉัน</button>
+      </nav>`;
+    // Phones: the side panel becomes a pull-up sheet opened from the bottom bar
+    const sheet = open => { document.body.classList.toggle("sheet-open", open); $("bn-me").classList.toggle("on", open); $("bn-map").classList.toggle("on", !open); };
+    onLeave(() => document.body.classList.remove("sheet-open"));
+    $("closesheet").onclick = () => sheet(false);
+    $("bn-me").onclick = () => sheet(!document.body.classList.contains("sheet-open"));
+    $("bn-map").onclick = () => { sheet(false); jumpCur(); };
+    $("bn-duel").onclick = () => arenaOpen() ? go(renderArena) : (sheet(true), $("side").querySelector(".arena-card").scrollIntoView({ block: "center" }));
+    $("bn-review").onclick = () => canReview && go(startReview);
+    app.querySelectorAll(".node[data-si]").forEach(nd => nd.onclick = () => {
+      const i = +nd.dataset.si;
+      if (!unlocked(i)) return bump(nd, "nope");
+      STAGES[i].kind === "boss" ? go(renderBossIntro, i) : go(renderLesson, i, 0);
+    });
+    app.querySelectorAll(".node[data-ek]").forEach(nd => nd.onclick = () => {
+      const k = +nd.dataset.ek;
+      if (!endlessOpen() || k > (state.endless || 0)) return bump(nd, "nope");
+      go(startEndless, k, false);
+    });
+    const ar = $("arena"); if (ar) ar.onclick = () => go(renderArena);
+    $("review").onclick = () => go(startReview);
+    $("reset").onclick = () => { if (confirm("ล้างความคืบหน้าทั้งหมดในเครื่องนี้? (ทุกภาษา)")) { state = fresh(); save(); go(renderHome); } };
+    app.querySelectorAll(".wchip").forEach(c => c.onclick = () => { const el = $("world-" + c.dataset.wi); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); });
+    app.querySelectorAll(".diff").forEach(b => b.onclick = () => { state.difficulty = +b.dataset.d; save(); go(renderHome); });
+    app.querySelectorAll(".lang").forEach(b => b.onclick = () => { switchLang(b.dataset.lang); go(renderHome); });
+    const jumpCur = () => { const c = app.querySelector(".node.current"); if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); };
+    $("jumpcur").onclick = jumpCur;
+    // the long map opens where the player is
+    if (current !== 0 || state.words[ALL[0].id]) setTimeout(jumpCur, 450);
+  }
+
+  // ---------- Lesson (teach) ----------
+  function renderLesson(si, idx) {
+    screen = "lesson";
+    const s = STAGES[si], w = s.words[idx], n = s.words.length;
+    app.innerHTML = `
+      ${hud()}
+      <div class="narrow">
+      <div class="row"><b>${s.icon} ${esc(s.title)}</b><span class="spacer"></span><button class="back" id="skip" style="font-size:14px">ข้ามไปสอบ →</button></div>
+      <div class="row"><div class="progress"><i style="width:${(idx + 1) / n * 100}%"></i></div><span class="muted">${idx + 1}/${n}</span></div>
+      <div class="card flash">
+        <div class="muted">${ccB(LANG().cc)} กำลังเรียน${LANG().name}</div>
+        <button class="speak" id="say" aria-label="ฟังเสียง">🔊</button>
+        <div class="word">${disp(w)}</div>
+        <div class="meaning">${esc(w.m)}</div>
+        ${formsLine(w, true)}
+        <div class="ex"><button class="speak" id="sayex" style="width:36px;height:36px;font-size:16px" aria-label="ฟังประโยค">🔊</button> ${esc(w.ex)}<br><span class="muted">${esc(w.exm)}</span></div>
+      </div>
+      <div class="row" style="gap:12px">
+        <button class="btn secondary" id="prev" ${idx === 0 ? "disabled" : ""} style="flex:1">ก่อนหน้า</button>
+        <button class="btn" id="next" style="flex:2">${idx === n - 1 ? "เริ่มด่านทดสอบ 🔥" : "ถัดไป →"}</button>
+      </div>
+      <p class="muted center keyhint" style="margin-top:10px">คีย์ลัด: ← → เลื่อนการ์ด · Space ฟังเสียง</p>
+      <p class="muted center touchhint" style="margin-top:10px">👆 ปัดซ้าย-ขวาเพื่อเลื่อนการ์ด</p>
+      </div>`;
+    bindBack();
+    speak(T(w));
+    $("say").onclick = () => speak(T(w));
+    $("sayex").onclick = () => speak(w.ex, state.lang === "en-GB" ? "en-GB" : "en-US");
+    const prev = () => idx > 0 && go(renderLesson, si, idx - 1);
+    const next = () => idx === n - 1 ? go(startTest, si, false) : go(renderLesson, si, idx + 1);
+    $("prev").onclick = prev; $("next").onclick = next;
+    // phones: swipe the card left/right
+    const card = app.querySelector(".flash");
+    let sx = null, sy = 0;
+    card.addEventListener("touchstart", e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+    card.addEventListener("touchend", e => {
+      if (sx == null) return;
+      const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) dx < 0 ? next() : prev();
+    });
+    $("skip").onclick = () => go(startTest, si, false);
+    onKeys(e => { if (e.key === "ArrowRight") next(); else if (e.key === "ArrowLeft") prev(); else if (e.key === " ") { e.preventDefault(); speak(T(w)); } });
+  }
+
+  // ---------- Boss ----------
+  function renderBossIntro(si) {
+    screen = "bossintro";
+    const s = STAGES[si], wd = WORLDS[s.wi], n = Math.min(RULES.bossQuestions, s.words.length);
+    app.innerHTML = `${hud()}
+      <div class="narrow">
+      <div class="card center boss-intro theme-${wd.theme}">
+        <div class="boss-big">${s.icon}</div>
+        <h2>${esc(s.title)}</h2>
+        <p>ทดสอบรวมคำศัพท์ทั้ง <b>${esc(wd.title)}</b> · ${n} ข้อ · ต้องถูก ${Math.ceil(n * passRateOf(s))} ข้อ</p>
+        <p class="pips big-pips" title="ความยาก">${pips(intensity(s))}</p>
+        <p class="muted">ตอบถูกแต่ละข้อ = โจมตีบอส · ${diffOf(s).costsLife ? "ไม่ผ่านเสีย 1 ชีวิต" : "ระดับง่ายไม่เสียชีวิต"}${wd.tutorial ? ` · ระดับ ${diffOf(s).icon} ${diffOf(s).name}` : ""}</p>
+        ${s.id === BASICS_BOSS && !arenaOpen() ? `<p class="unlock-note">🏆 ชนะบอสนี้เพื่อจบการฝึกสอน และปลดล็อกสนามดวลกับอันดับโลก</p>` : ""}
+      </div>
+      <button class="btn" id="fight">สู้เลย! ⚔️</button>
+      <button class="btn secondary" id="home">ยังก่อน</button></div>`;
+    bindBack();
+    $("fight").onclick = () => go(startTest, si, false);
+    $("home").onclick = () => go(renderHome);
+  }
+
+  // ---------- Stage test ----------
+  function startTest(si, hint) {
+    tickLives();
+    const s = STAGES[si], boss = s.kind === "boss", diff = diffOf(s);
+    if (state.lives <= 0 && diff.costsLife) return go(renderNoLives);
+    const p = paramsOf(s);
+    let qs;
+    if (isTutorial(s) || boss) {
+      const words = shuffle(s.words.filter(hasForm)).slice(0, boss ? RULES.bossQuestions : s.words.length);
+      const types = typesFor(words.length, p);
+      qs = words.map((w, i) => buildQ(w, types[i], hint, p.removeWrong, p));
+    } else {
+      // real-life lesson: the new words (recognise -> recall) + review of earlier words, missed ones first
+      const fresh_ = shuffle(s.words.filter(hasForm));
+      const newTypes = typesFor(fresh_.length, p);
+      const newQs = fresh_.map((w, i) => buildQ(w, newTypes[i], hint, p.removeWrong, p));
+      const missed = shuffle(state.missed.map(id => byId[id]).filter(w => w && w.si !== si));
+      const learned = shuffle(learnedWords().filter(w => w.si !== si && !state.missed.includes(w.id)));
+      const reviewWords = [...missed, ...learned].slice(0, RULES.realReview);
+      // review asks for a bit more recall than new words
+      const revP = { ...p, typing: Math.min(0.5, p.typing + 0.15), reverse: Math.max(p.reverse, 0.2) };
+      const revTypes = typesFor(reviewWords.length, revP);
+      const review = reviewWords.map((w, i) => Object.assign(buildQ(w, revTypes[i], hint, 0, revP), { review: true }));
+      qs = [...newQs, ...review];
+    }
+    const need = Math.ceil(qs.length * p.passRate);
+    renderTestQ({ si, stage: s, qs, i: 0, correct: 0, missed: [], hint, need, base: qs.length, t: p.t, xpMul: p.xpMul,
+      correction: diff.correction, attempts: {}, diffIdx: isTutorial(s) ? state.difficulty : null });
+  }
+
+  // Endless stage: questions drawn from every word learned so far, using spaced repetition —
+  // missed words first, then words not yet "really remembered", then the ones not seen for longest.
+  function startEndless(k, hint) {
+    tickLives();
+    if (state.lives <= 0) return go(renderNoLives);
+    const s = endlessStage(k), p = paramsOf(s);
+    const n = s.kind === "boss" ? RULES.bossQuestions : 8;
+    const pool = passedWords().filter(hasForm);
+    const rank = w => {
+      const r = state.words[w.id];
+      if (state.missed.includes(w.id)) return 0;
+      if (!r || r.days.length < 2) return 1 + Math.random();
+      return 3 + (r.last ? (Date.now() - r.last) / -864e5 : 0) + Math.random(); // older = earlier
+    };
+    const words = pool.map(w => [rank(w), w]).sort((a, b) => a[0] - b[0]).slice(0, n * 2).map(x => x[1]);
+    const chosen = shuffle(words).slice(0, n);
+    const types = typesFor(chosen.length, p);
+    const qs = chosen.map((w, i) => buildQ(w, types[i], hint, p.removeWrong, p));
+    renderTestQ({ si: null, stage: s, qs, i: 0, correct: 0, missed: [], hint, need: Math.ceil(qs.length * p.passRate), base: qs.length,
+      t: p.t, xpMul: p.xpMul, correction: true, attempts: {}, diffIdx: null });
+  }
+
+  // Correction round: a wrong answer comes back at the end of the test as a new question
+  // (choice-based, so it can always be fixed). It must be answered right before the test ends;
+  // it teaches but never adds to the score.
+  function queueCorrection(run, q) {
+    const id = q.word.id;
+    run.attempts[id] = (run.attempts[id] || 0) + 1;
+    if (run.attempts[id] > 3) return;
+    const type = q.type === "reverse" ? "meaning" : "reverse";
+    run.qs.push(Object.assign(buildQ(q.word, type, false, run.attempts[id] > 1 ? 2 : 1), { retry: true }));
+  }
+
+  function renderTestQ(run) {
+    screen = "test";
+    const s = run.stage, boss = s.kind === "boss";
+    const q = run.qs[run.i], n = run.qs.length, need = run.need;
+    const bossHP = Math.max(0, need - run.correct);
+    const diffTag = run.diffIdx != null ? `<span class="chip">${RULES.difficulties[run.diffIdx].icon} ${RULES.difficulties[run.diffIdx].name}</span>` : "";
+    const tag = q.retry ? `<span class="chip retry-chip">✍️ แก้ตัว</span>` : q.review ? `<span class="chip review-chip">🔁 ทบทวน</span>` : "";
+    app.innerHTML = `
+      ${hud()}
+      <div class="narrow">
+      <div class="row wraprow"><b>${boss ? "👑 " : ""}${esc(s.title)}</b>${diffTag}<span class="chip pipchip" title="ความยากของด่านนี้">${pips(run.t)}</span>${s.breather ? `<span class="chip breath-chip">🍃 พักหายใจ</span>` : ""}${tag}<span class="spacer"></span><span class="muted">ผ่านที่ ${need}/${run.base}</span></div>
+      <div class="row"><div class="progress"><i style="width:${run.i / n * 100}%"></i></div><span class="muted">${run.i + 1}/${n}</span></div>
+      <div class="test-hero">
+        <div id="m" class="mini-m">${Mascot.svg("idle")}</div>
+        ${boss
+          ? `<div class="bossbox"><div class="hpbar"><i id="hp" style="width:${bossHP / need * 100}%"></i></div><span class="boss-ico" id="bossico">${s.icon}</span><span class="muted" id="hptext">HP ${bossHP}</span></div>`
+          : `<div class="bubble" id="say">ตอบถูก ${run.correct} ข้อ</div>`}
+      </div>
+      <div id="q">${questionHTML(q)}</div>
+      <div id="fb"></div></div>`;
+    bindBack();
+    const m = $("m");
+    bindQuestion($("q"), q, ok => {
+      if (q.retry) {
+        if (!ok) { record(q.word.id, false); queueCorrection(run, q); }
+      } else {
+        record(q.word.id, ok);
+        if (ok) run.correct++; else run.missed.push(q.word);
+        if (!ok && run.correction) queueCorrection(run, q);
+      }
+      save();
+      const n = run.qs.length; // the queue may have grown
+      Mascot.setPose(m, ok ? (boss && !q.retry ? "attack" : "happy") : "hurt", 1500);
+      if (q.retry) {
+        const sayEl = $("say");
+        if (sayEl) { sayEl.textContent = ok ? "แก้ตัวสำเร็จ! จำได้แล้วนะ 💪" : "ยังไม่ถูก เดี๋ยวกลับมาถามอีกรอบ"; bump(sayEl); }
+      } else if (boss) {
+        const hp = Math.max(0, need - run.correct);
+        $("hp").style.width = hp / need * 100 + "%";
+        $("hptext").textContent = "HP " + hp;
+        bump($("bossico"), ok ? "hit" : "taunt");
+      } else {
+        const sayEl = $("say");
+        sayEl.textContent = ok ? `เก่งมาก! ✨ (${run.correct} ถูก)` : "ไม่เป็นไร จำไว้นะ";
+        bump(sayEl);
+      }
+      const w = q.word;
+      $("fb").innerHTML = `
+        <div class="feedback ${ok ? "good" : "bad"}">${ok ? (q.retry ? "แก้ตัวสำเร็จ!" : "ถูกต้อง!") : "ยังไม่ถูก"} · <b>${disp(w)}</b> = ${esc(w.m)}${formsLine(w)}<br><span style="font-weight:400">${esc(w.ex)} — ${esc(w.exm)}</span>${!ok && run.correction && (run.attempts[w.id] || 0) <= 3 ? `<br><span class="fb-note">✍️ คำนี้จะกลับมาให้แก้ตัวท้ายด่าน</span>` : ""}</div>
+        <div style="height:12px"></div><button class="btn" id="nx">${run.i === n - 1 ? "ดูผล" : "ถัดไป"} <kbd>Enter</kbd></button>`;
+      const nx = $("nx");
+      setTimeout(() => nx.focus(), 50);
+      nx.onclick = () => { run.i++; run.i < n ? go(renderTestQ, run) : go(renderTestResult, run); };
+    });
+  }
+
+  function renderTestResult(run) {
+    screen = "result";
+    const n = run.base, pass = run.correct >= run.need, s = run.stage;
+    const fixedCount = run.qs.filter(q => q.retry).length;
+    const diff = run.diffIdx != null ? RULES.difficulties[run.diffIdx] : RULES.difficulties[1];
+    let body;
+    if (pass) {
+      const first = !state.passed[s.id];
+      const stars = starsFor(run.correct, n);
+      state.passed[s.id] = true; state.fails[s.id] = 0;
+      if (!s.endless) state.stars[s.id] = Math.max(state.stars[s.id] || 0, stars);
+      if (s.endless) state.endless = Math.max(state.endless || 0, s.k + 1);
+      if (run.diffIdx != null) state.best[s.id] = Math.max(state.best[s.id] ?? -1, run.diffIdx);
+      const lvBefore = level();
+      const gained = (run.correct + (s.kind === "boss" ? 10 : 0)) * diff.xp * run.xpMul;
+      state.xp += gained;
+      save();
+      const nextSi = s.endless ? -1 : run.si + 1 < STAGES.length ? run.si + 1 : -1;
+      const arenaJustOpened = first && s.id === BASICS_BOSS;
+      const worldJustOpened = first && !s.endless && s.kind === "boss" && nextSi >= 0;
+      const endlessJustOpened = first && !s.endless && nextSi === -1;
+      const nextEndless = s.endless ? s.k + 1 : endlessJustOpened ? 0 : -1;
+      setTimeout(() => confetti(arenaJustOpened ? 140 : 70), 250);
+      body = `
+        <div class="narrow">
+        <div class="card center">${Mascot.svg("win")}
+          <div class="bigstars">${starsHTML(stars)}</div>
+          <div class="big">${run.correct}/${n}</div><h2>${s.kind === "boss" ? "ชนะบอส! 👑" : "ผ่านด่าน! 🎉"}</h2>${levelUpHTML(lvBefore)}
+          <p class="muted">+${gained} XP${run.xpMul > 1 ? ` (ด่านยาก x${run.xpMul})` : ""}${diff.xp > 1 ? ` (โบนัสระดับ${diff.name} x${diff.xp})` : ""}${run.diffIdx != null ? ` · ผ่านระดับ ${diff.icon} ${diff.name}` : ""}</p>
+          ${fixedCount ? `<p class="muted">✍️ แก้ตัวคำที่พลาด ${new Set(run.qs.filter(q => q.retry).map(q => q.word.id)).size} คำจนถูกแล้ว</p>` : ""}</div>
+        ${arenaJustOpened ? `<div class="card unlock-card"><div class="unlock-ico">⚔️</div><h2>ปลดล็อกสนามดวล!</h2><p>ตอนนี้ไต่อันดับ จับคู่แข่ง และดวลกับเพื่อนได้แล้ว</p></div>` : ""}
+        ${worldJustOpened ? `<div class="card unlock-card"><div class="unlock-ico">${WORLDS[s.wi + 1].icon}</div><h3>ปลดล็อกโลกใหม่: ${esc(WORLDS[s.wi + 1].title)}</h3></div>` : ""}
+        ${arenaJustOpened ? `<button class="btn violet" id="toarena">ไปสนามดวล ⚔️</button>` : ""}
+        ${endlessJustOpened ? `<div class="card unlock-card"><div class="unlock-ico">♾️</div><h2>จบครบ ${STAGES.length} ด่าน!</h2><p>เปิดเส้นทางไม่รู้จบแล้ว ทบทวนคำทั้งหมดต่อได้ไม่มีที่สิ้นสุด</p></div>` : ""}
+        ${nextSi >= 0 ? `<button class="btn" id="nextst">ด่านต่อไป: ${esc(STAGES[nextSi].title)} ${STAGES[nextSi].icon}</button>` : ""}
+        ${nextEndless >= 0 ? `<button class="btn violet" id="nexte">ต่อเลย: ${esc(endlessStage(nextEndless).title)} ${endlessStage(nextEndless).icon}</button>` : ""}
+        <button class="btn secondary" id="home">กลับแผนที่</button></div>`;
+      app.innerHTML = hud() + body;
+      if (nextSi >= 0) $("nextst").onclick = () => STAGES[nextSi].kind === "boss" ? go(renderBossIntro, nextSi) : go(renderLesson, nextSi, 0);
+      if (nextEndless >= 0) $("nexte").onclick = () => go(startEndless, nextEndless, false);
+      if ($("toarena")) $("toarena").onclick = () => go(renderArena);
+    } else {
+      const costs = diff.costsLife;
+      if (costs) loseLife();
+      state.fails[s.id] = (state.fails[s.id] || 0) + 1; save();
+      const offerHint = state.fails[s.id] >= RULES.hintAfterFails;
+      body = `
+        <div class="narrow">
+        <div class="card center">${Mascot.svg("lose")}${costs ? `<div class="bigheart break">💔</div>` : ""}<div class="big">${run.correct}/${n}</div><h2>ยังไม่ผ่าน${costs ? " · เสีย 1 ชีวิต" : ""}</h2>
+          <p class="muted">ต้องถูก ${run.need} ข้อ · ${costs ? "" : "ระดับง่ายไม่เสียชีวิต · "}ทวนคำที่พลาดก่อนแล้วลองใหม่ (โจทย์จะสุ่มใหม่)</p></div>
+        <div class="card"><h3>ทวนคำที่พลาด</h3><ul class="missed">
+          ${run.missed.map(w => `<li><button class="speak" style="width:40px;height:40px;font-size:18px" data-say="${esc(T(w))}">🔊</button><div><b>${disp(w)}</b> = ${esc(w.m)}${formsLine(w)}<br><span class="muted">${esc(w.ex)}</span></div></li>`).join("")}
+        </ul></div>
+        ${state.lives > 0 || !costs
+          ? (offerHint ? `<p class="muted center">พลาดด่านนี้ ${state.fails[s.id]} ครั้งแล้ว ลองโหมดใบ้ไหม? (ตัดตัวเลือกผิด 2 ข้อ / บอกตัวอักษรแรก)</p><button class="btn" id="retryhint">ทวนแล้ว ลองใหม่ (โหมดใบ้ 💡)</button><button class="btn secondary" id="retry">ลองใหม่แบบปกติ</button>`
+                       : `<button class="btn" id="retry">ทวนแล้ว ลองใหม่</button>`)
+          : `<p class="center"><b>ชีวิตหมดแล้ว</b> · ทบทวนคำเพื่อแลกชีวิต หรือรอ <span data-regen>${regenText()}</span></p><button class="btn" id="review">💗 ทบทวนคำแลกชีวิต</button>`}
+        <button class="btn secondary" id="home">กลับแผนที่</button></div>`;
+      app.innerHTML = hud() + body;
+      if (costs) flashHeart("lost");
+      app.querySelectorAll("[data-say]").forEach(b => b.onclick = () => speak(b.dataset.say));
+      const again = h => s.endless ? go(startEndless, s.k, h) : go(startTest, run.si, h);
+      if ($("retry")) $("retry").onclick = () => again(false);
+      if ($("retryhint")) $("retryhint").onclick = () => again(true);
+      if ($("review")) $("review").onclick = () => go(startReview);
+    }
+    bindBack();
+    $("home").onclick = () => go(renderHome);
+  }
+
+  function renderNoLives() {
+    screen = "nolives";
+    app.innerHTML = `${hud()}<div class="narrow">
+      <div class="card center">${Mascot.svg("lose")}<h2>ชีวิตหมดแล้ว</h2><p>ชีวิตจะฟื้นเอง <span data-regen>${regenText()}</span></p><p class="muted">หรือทบทวนคำที่เรียนไปแล้ว ถูก ${RULES.reviewNeed}/${RULES.reviewQuestions} ข้อได้ชีวิตคืน 1 ดวง</p></div>
+      <button class="btn" id="review" ${learnedWords().length >= 4 ? "" : "disabled"}>💗 ทบทวนคำแลกชีวิต</button>
+      <button class="btn secondary" id="home">กลับแผนที่</button></div>`;
+    bindBack();
+    $("review").onclick = () => go(startReview);
+    $("home").onclick = () => go(renderHome);
+  }
+
+  // ---------- Review for a life ----------
+  function startReview() {
+    const missed = shuffle(state.missed.map(id => byId[id]).filter(Boolean));
+    const rest = shuffle(learnedWords().filter(w => !state.missed.includes(w.id)));
+    const words = [...missed, ...rest].slice(0, RULES.reviewQuestions);
+    const types = ["meaning", "reverse", "listen", "type"];
+    renderReviewQ({ qs: words.map(w => buildQ(w, pick(types))), i: 0, correct: 0 });
+  }
+  function renderReviewQ(run) {
+    screen = "review";
+    const q = run.qs[run.i], n = run.qs.length;
+    app.innerHTML = `${hud()}<div class="narrow">
+      <div class="row"><b>💗 ทบทวนแลกชีวิต</b><span class="spacer"></span><span class="muted">ถูก ${RULES.reviewNeed}/${n} ได้ +1 ชีวิต</span></div>
+      <div class="row"><div class="progress"><i style="width:${run.i / n * 100}%"></i></div><span class="muted">${run.i + 1}/${n}</span></div>
+      <div id="q">${questionHTML(q, { trap: state.missed.includes(q.word.id) })}</div><div id="fb"></div></div>`;
+    bindBack();
+    bindQuestion($("q"), q, ok => {
+      record(q.word.id, ok); if (ok) run.correct++; save();
+      $("fb").innerHTML = `<div class="feedback ${ok ? "good" : "bad"}">${ok ? "ถูกต้อง!" : "ยังไม่ถูก"} · <b>${disp(q.word)}</b> = ${esc(q.word.m)}</div><div style="height:12px"></div><button class="btn" id="nx">ถัดไป <kbd>Enter</kbd></button>`;
+      const nx = $("nx"); setTimeout(() => nx.focus(), 50);
+      nx.onclick = () => { run.i++; run.i < n ? go(renderReviewQ, run) : go(renderReviewResult, run); };
+    });
+  }
+  function renderReviewResult(run) {
+    screen = "result";
+    const ok = run.correct >= RULES.reviewNeed;
+    if (ok) gainLife();
+    app.innerHTML = `${hud()}<div class="narrow">
+      <div class="card center">${Mascot.svg(ok ? "win" : "hurt")}${ok ? `<div class="bigheart gain">❤️</div>` : ""}<div class="big">${run.correct}/${run.qs.length}</div>
+      <h2>${ok ? "ได้ชีวิตคืน 1 ดวง!" : "ยังไม่พอ ลองอีกรอบนะ"}</h2></div>
+      <button class="btn" id="again">ทบทวนอีกรอบ</button><button class="btn secondary" id="home">กลับแผนที่</button></div>`;
+    if (ok) flashHeart("got");
+    bindBack();
+    $("again").onclick = () => go(startReview);
+    $("home").onclick = () => go(renderHome);
+  }
+
+  // =====================================================================
+  // Arena (unlocked after the basics world)
+  // =====================================================================
+  // Simulated players. They are bots and are always labelled as such in the UI.
+  const BOT_NAMES = ["KaiLearns", "MeiMei88", "TomoRun", "Ploy.bkk", "LinhVN", "Arif_ID", "JinSoo", "Rafa.br", "Nami_JP", "Bao_HN", "Sora77", "Mali_CNX", "Dewi.sb", "Hyun_K", "Lucas.fr", "Aiko.o", "Pim_KKC", "Chen.L", "Rizal.ph", "Noor.my"];
+  // Country codes (Windows doesn't draw flag emoji, so these render as small badges)
+  const FLAGS = ["TH", "CN", "JP", "VN", "KR", "ID", "PH", "MY", "BR", "FR"];
+  const cc = code => `<span class="cc cc-${code}">${code}</span>`;
+  function seeded(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  const LADDER_BOTS = (() => {
+    const r = seeded(2026);
+    return Array.from({ length: 40 }, (_, i) => ({
+      name: BOT_NAMES[i % BOT_NAMES.length] + (i >= BOT_NAMES.length ? "_" + (i - BOT_NAMES.length + 2) : ""),
+      flag: FLAGS[Math.floor(r() * FLAGS.length)],
+      rating: Math.round(840 + Math.pow(r(), 1.6) * 820),
+      bot: true
+    }));
+  })();
+  function makeOpponent() {
+    const rating = Math.round(state.rating + rand(-70, 70));
+    return { name: pick(BOT_NAMES), flag: pick(FLAGS), rating, bot: true };
+  }
+  const guardArena = () => { if (!arenaOpen()) { go(renderHome); return false; } return true; };
+
+  function renderArena() {
+    if (!guardArena()) return;
+    screen = "arena";
+    const lg = league(state.rating), nx = nextLeague(state.rating);
+    const pct = nx ? (state.rating - lg.min) / (nx.min - lg.min) * 100 : 100;
+    app.innerHTML = `${hud()}
+      <div class="narrow wide">
+      <div class="card league-card">
+        <div class="league-ico">${lg.icon}</div>
+        <div style="flex:1"><div class="muted">ซีซั่น ${new Date().toLocaleDateString("th-TH", { month: "long", year: "numeric" })}</div>
+          <h2>ลีก${lg.name} · ${state.rating}</h2>
+          <div class="progress"><i style="width:${clamp(pct, 0, 100)}%"></i></div>
+          <div class="muted">${nx ? `อีก ${nx.min - state.rating} แต้มขึ้นลีก${nx.name} ${nx.icon}` : "ลีกสูงสุดแล้ว!"} · แต้มไม่ตกต่ำกว่า ${lg.floor}</div></div>
+      </div>
+      <div class="modes">
+        <button class="mode m-ranked" id="ranked"><span class="mode-ico">🎯</span><b>จับคู่จัดอันดับ</b><span>ดวลความเร็ว 10 ข้อ · ได้/เสียแต้มอันดับ</span></button>
+        <button class="mode m-local" id="local"><span class="mode-ico">👥</span><b>ดวลกับเพื่อนข้าง ๆ</b><span>2 คน เครื่องเดียว · แข่งกดให้ไวกว่า</span></button>
+        <button class="mode m-board" id="board"><span class="mode-ico">🏆</span><b>ตารางอันดับ</b><span>ดูอันดับโลกและประเทศ</span></button>
+      </div>
+      <div class="card"><b>กติกาดวล</b>
+        <p class="muted">ทั้งสองฝ่ายเห็นโจทย์เดียวกัน ตอบถูกยิ่งไวยิ่งได้มาก (≤2 วิ = 5 ... ≤10 วิ = 1) ตอบผิดได้ 0 แต่คะแนนไม่ลด กดแล้วเปลี่ยนไม่ได้ คะแนนเท่ากันดูเวลารวมในข้อที่ถูก</p></div>
+      </div>`;
+    bindBack();
+    $("ranked").onclick = () => go(renderMatchmaking);
+    $("local").onclick = () => go(renderLocalSetup);
+    $("board").onclick = () => go(renderLeaderboard, "world");
+  }
+
+  // ---------- Matchmaking (simulated until there is a server) ----------
+  function renderMatchmaking() {
+    if (!guardArena()) return;
+    screen = "matchmaking";
+    const r = state.rating;
+    app.innerHTML = `${hud()}
+      <div class="narrow"><div class="card center mm">
+        <div class="radar"><span class="ring"></span><span class="ring r2"></span><span class="ring r3"></span><span class="sweep"></span><div class="radar-m">${Mascot.svg("idle")}</div></div>
+        <h2>กำลังค้นหาคู่แข่ง…</h2>
+        <p class="muted">ช่วงแต้ม ${r - 100}–${r + 100} · <span id="mmtime">0:00</span></p>
+        <button class="btn secondary" id="cancel">ยกเลิก</button>
+      </div></div>`;
+    bindBack(renderArena);
+    $("cancel").onclick = () => go(renderArena);
+    const t0 = Date.now();
+    const iv = setInterval(() => { const e = $("mmtime"); if (e) e.textContent = mmss(Date.now() - t0); }, 250);
+    onLeave(() => clearInterval(iv));
+    later(() => go(renderMatchFound, makeOpponent()), rand(...RULES.searchSeconds) * 1000);
+  }
+
+  function renderMatchFound(opp) {
+    screen = "found";
+    app.innerHTML = `${hud()}
+      <div class="narrow wide">
+      <div class="vs-splash">
+        <div class="vs-card me">${Mascot.svg("idle", "player")}<b>คุณ</b><span>${league(state.rating).icon} ${state.rating}</span></div>
+        <div class="vs-big">VS</div>
+        <div class="vs-card opp">${Mascot.svg("idle", "bot")}<b>${cc(opp.flag)} ${esc(opp.name)} <span class="botbadge">BOT</span></b><span>${league(opp.rating).icon} ${opp.rating}</span></div>
+      </div>
+      <div class="count" id="count">3</div>
+      <p class="muted center">ช่วงทดสอบ: ยังไม่มีเซิร์ฟเวอร์ออนไลน์ คู่แข่งจึงเป็นบอทจำลองที่จับคู่ตามแต้มของคุณ</p></div>`;
+    bindBack(renderArena);
+    let c = 3;
+    const step = () => {
+      c--;
+      const el = $("count"); if (!el) return;
+      if (c > 0) { el.textContent = c; bump(el, "tick"); later(step, 800); }
+      else { el.textContent = "เริ่ม!"; bump(el, "tick"); later(() => go(startDuel, opp), 600); }
+    };
+    later(step, 900);
+  }
+
+  // ---------- Leaderboard ----------
+  function renderLeaderboard(tab) {
+    if (!guardArena()) return;
+    screen = "board";
+    const me = { name: "คุณ", flag: "TH", rating: state.rating, me: true };
+    let rows = [...LADDER_BOTS, me];
+    if (tab === "th") rows = rows.filter(r => r.flag === "TH");
+    rows.sort((a, b) => b.rating - a.rating);
+    const myRank = rows.findIndex(r => r.me);
+    const show = new Set([...rows.keys()].filter(i => i < 10 || Math.abs(i - myRank) <= 2));
+    let html = "", gap = false;
+    rows.forEach((r, i) => {
+      if (!show.has(i)) { if (!gap) { html += `<li class="gap">⋯</li>`; gap = true; } return; }
+      gap = false;
+      html += `<li class="${r.me ? "me" : ""} ${i < 3 ? "top" + (i + 1) : ""}"><span class="rank">${i < 3 ? ["🥇", "🥈", "🥉"][i] : i + 1}</span>${cc(r.flag)}<span class="nm">${esc(r.name)}${r.bot ? ` <span class="botbadge">BOT</span>` : ""}</span><span class="spacer"></span><span>${league(r.rating).icon}</span><b>${r.rating}</b></li>`;
+    });
+    app.innerHTML = `${hud()}
+      <div class="narrow">
+      <h2>🏆 ตารางอันดับ</h2>
+      <div class="tabs"><button class="tab ${tab === "world" ? "on" : ""}" id="tw">🌏 โลก</button><button class="tab ${tab === "th" ? "on" : ""}" id="tt">ประเทศไทย</button></div>
+      <div class="card"><p class="muted">อันดับของคุณ: <b>#${myRank + 1}</b> จาก ${rows.length} · แยกอันดับตามภาษาที่เรียน (${ccB(LANG().cc)} ${LANG().name})</p><ol class="board">${html}</ol></div>
+      <p class="muted center">ช่วงทดสอบ: ผู้เล่นอื่นในตารางเป็นบอทจำลอง จนกว่าจะมีเซิร์ฟเวอร์ออนไลน์</p>
+      <button class="btn violet" id="play">จับคู่เพื่อไต่อันดับ 🎯</button></div>`;
+    bindBack(renderArena);
+    $("tw").onclick = () => go(renderLeaderboard, "world");
+    $("tt").onclick = () => go(renderLeaderboard, "th");
+    $("play").onclick = () => go(renderMatchmaking);
+  }
+
+  // ---------- Ranked speed duel ----------
+  const pointsFor = sec => { for (const [lim, p] of RULES.ladder) if (sec <= lim) return p; return 0; };
+
+  function duelQuestions() {
+    const pool = passedWords();
+    const traps = shuffle(pool.filter(w => state.missed.includes(w.id))).slice(0, 3);
+    const others = shuffle(pool.filter(w => !traps.includes(w)));
+    const words = shuffle([...traps, ...others].slice(0, RULES.duelQuestions));
+    return { words, traps: traps.map(w => w.id) };
+  }
+
+  function startDuel(opp) {
+    const { words, traps } = duelQuestions();
+    const types = shuffle(["meaning", "meaning", "meaning", "meaning", "reverse", "reverse", "reverse", "type", "type", "type"]);
+    const qs = words.map((w, i) => buildQ(w, types[i % types.length]));
+    const bot = {
+      ...opp,
+      acc: clamp(0.55 + (opp.rating - 900) / 1000, 0.5, 0.93),
+      speed: clamp(1.25 - (opp.rating - 900) / 800, 0.55, 1.3) // lower = faster
+    };
+    renderDuelQ({ qs, i: 0, me: 0, bot: 0, meTime: 0, botTime: 0, meCorrect: 0, opp: bot, trapIds: traps, combo: 0 });
+  }
+
+  function renderDuelQ(run) {
+    screen = "duel";
+    const q = run.qs[run.i], n = run.qs.length, limit = RULES.duelSeconds;
+    const isTrap = run.trapIds.includes(q.word.id);
+    app.innerHTML = `
+      <div class="narrow">
+      <header class="hud"><button class="back" id="back" aria-label="ยอมแพ้">✕</button><b>ข้อ ${run.i + 1}/${n}</b><span class="spacer"></span><span class="chip">${league(state.rating).icon} ${state.rating}</span></header>
+      <div class="arena">
+        <div class="fighter" id="fme"><div class="who">คุณ</div>${Mascot.svg("idle", "player")}<div class="score">${run.me}</div></div>
+        <div class="vs">VS</div>
+        <div class="fighter" id="fbot"><div class="who">${cc(run.opp.flag)} ${esc(run.opp.name)} <span class="botbadge">BOT</span></div>${Mascot.svg("idle", "bot")}<div class="score">${run.bot}</div><div class="muted" id="botstat">กำลังคิด…</div></div>
+      </div>
+      <div class="timer"><i id="bar"></i></div>
+      <div class="ladder" id="ladder">${RULES.ladder.map(([s, p]) => `<span data-p="${p}">+${p} ≤${s}วิ</span>`).join("")}</div>
+      <div id="q" class="q-in">${questionHTML(q, { trap: isTrap })}</div></div>`;
+    $("back").onclick = () => { if (confirm("ออกจากดวล? จะนับเป็นแพ้")) finishDuel(run, true); };
+
+    const meEl = $("fme"), botEl = $("fbot");
+    const bar = $("bar"), ladderEls = [...document.querySelectorAll("#ladder span")];
+    // Timer starts when the question is on screen. A server would stamp this time in the real version.
+    const t0 = performance.now();
+    let meRes = null, botRes = null, ended = false, raf;
+
+    // Bot decides its answer time and correctness up front (typing takes longer).
+    const botAt = rand(1.2, 6.5) * run.opp.speed * (q.type === "type" ? 1.6 : 1);
+    const botOk = Math.random() < run.opp.acc;
+    if (botAt < limit) later(() => { botRes = { ok: botOk, t: botAt }; const st = $("botstat"); if (st) st.textContent = "ตอบแล้ว!"; maybeEnd(); }, botAt * 1000);
+
+    const handle = bindQuestion($("q"), q, ok => { meRes = { ok, t: (performance.now() - t0) / 1000 }; maybeEnd(); });
+
+    const tick = () => {
+      const el = (performance.now() - t0) / 1000;
+      bar.style.transform = `scaleX(${clamp(1 - el / limit, 0, 1)})`;
+      const p = pointsFor(el);
+      ladderEls.forEach(s => s.classList.toggle("on", +s.dataset.p === p && !meRes));
+      bar.parentElement.classList.toggle("danger", el >= limit - 3 && !meRes);
+      if (el >= limit) { if (!meRes) { meRes = { ok: false, t: limit, timeout: true }; handle.lock(); } if (!botRes) botRes = { ok: false, t: limit }; maybeEnd(); return; }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    onLeave(() => cancelAnimationFrame(raf));
+
+    function maybeEnd() {
+      if (ended || !meRes || !botRes) return;
+      ended = true;
+      cancelAnimationFrame(raf);
+      handle.lock();
+      record(q.word.id, meRes.ok); save();
+      const mp = meRes.ok ? pointsFor(meRes.t) : 0, bp = botRes.ok ? pointsFor(botRes.t) : 0;
+      run.me += mp; run.bot += bp;
+      if (meRes.ok) { run.meTime += meRes.t; run.meCorrect++; }
+      if (botRes.ok) run.botTime += botRes.t;
+      bar.parentElement.classList.remove("danger");
+      showHit(meEl, mp, meRes); showHit(botEl, bp, botRes);
+      if (mp === 5 && bp < 5) knock(botEl, 350);
+      if (bp === 5 && mp < 5) knock(meEl, 350);
+      run.combo = mp === 5 ? run.combo + 1 : 0;
+      if (run.combo >= 2) { const c = document.createElement("div"); c.className = "combo"; c.textContent = `🔥 คอมโบ x${run.combo}!`; meEl.appendChild(c); }
+      meEl.querySelector(".score").textContent = run.me;
+      botEl.querySelector(".score").textContent = run.bot;
+      if (mp) bump(meEl.querySelector(".score"));
+      if (bp) bump(botEl.querySelector(".score"));
+      $("botstat").textContent = botRes.ok ? `ถูก ${botRes.t.toFixed(1)} วิ` : "ผิด/หมดเวลา";
+      const ans = document.createElement("div");
+      ans.className = "feedback " + (meRes.ok ? "good" : "bad");
+      ans.innerHTML = `${meRes.timeout ? "หมดเวลา" : meRes.ok ? `ถูก! ${meRes.t.toFixed(1)} วิ` : "ผิด"} · <b>${disp(q.word)}</b> = ${esc(q.word.m)}`;
+      $("q").appendChild(ans);
+      later(() => { run.i++; run.i < n ? go(renderDuelQ, run) : finishDuel(run, false); }, 1800);
+    }
+  }
+
+  // 5 points = special attack pose, 1-4 = happy, 0 = stumble
+  function showHit(fighter, pts, res) {
+    Mascot.setPose(fighter, pts >= 5 ? "attack" : pts > 0 ? "happy" : "hurt", 1400);
+    const pop = document.createElement("div");
+    pop.className = "pop" + (pts ? "" : " zero");
+    pop.textContent = pts ? `+${pts}${pts >= 5 ? "!" : ""}` : (res && res.t >= RULES.duelSeconds ? "⏱" : "✗");
+    fighter.appendChild(pop);
+  }
+  function knock(fighter, delay) {
+    setTimeout(() => {
+      bump(fighter, "knock");
+      const fx = document.createElement("div");
+      fx.className = "impact"; fx.textContent = "💥";
+      fighter.appendChild(fx);
+      setTimeout(() => fx.remove(), 700);
+    }, delay);
+  }
+
+  function finishDuel(run, forfeit) {
+    go(() => {
+      screen = "result";
+      let result; // 1 win, 0.5 draw, 0 loss
+      if (forfeit) result = 0;
+      else if (run.me !== run.bot) result = run.me > run.bot ? 1 : 0;
+      else if (run.meTime !== run.botTime && run.me > 0) result = run.meTime < run.botTime ? 1 : 0;
+      else result = 0.5;
+      const tieBreak = !forfeit && run.me === run.bot && result !== 0.5;
+
+      const before = state.rating, lgBefore = league(before);
+      const expected = 1 / (1 + Math.pow(10, (run.opp.rating - before) / 400));
+      const after = Math.max(Math.round(before + RULES.eloK * (result - expected)), lgBefore.floor);
+      state.rating = after;
+      const lvBefore = level();
+      state.xp += forfeit ? 0 : run.me;
+      state.duels[result === 1 ? "w" : result === 0 ? "l" : "d"]++;
+      save();
+      if (result === 1) setTimeout(() => confetti(90), 250);
+      const lgAfter = league(after), delta = after - before;
+      const title = result === 1 ? "ชนะ! 🏆" : result === 0 ? (forfeit ? "ออกจากดวล" : "แพ้ ไว้แก้มือนะ") : "เสมอ";
+      app.innerHTML = `${hud()}
+        <div class="narrow">
+        <div class="card center">
+          <div class="arena">
+            <div class="fighter"><div class="who">คุณ</div>${Mascot.svg(result === 1 ? "win" : result === 0 ? "lose" : "idle", "player")}<div class="score">${run.me}</div></div>
+            <div class="vs">VS</div>
+            <div class="fighter"><div class="who">${cc(run.opp.flag)} ${esc(run.opp.name)} <span class="botbadge">BOT</span></div>${Mascot.svg(result === 0 ? "win" : result === 1 ? "lose" : "idle", "bot")}<div class="score">${run.bot}</div></div>
+          </div>
+          <h2>${title}</h2>${levelUpHTML(lvBefore)}
+          ${tieBreak ? `<p class="muted">คะแนนเท่ากัน ตัดสินด้วยเวลารวมในข้อที่ถูก: คุณ ${run.meTime.toFixed(1)} วิ / คู่แข่ง ${run.botTime.toFixed(1)} วิ</p>` : ""}
+          <p class="rating-change ${delta >= 0 ? "up" : "down"}">แต้มอันดับ ${before} → <b>${after}</b> (${delta >= 0 ? "+" : ""}${delta})</p>
+          ${lgAfter !== lgBefore ? `<div class="levelup">${lgAfter.min > lgBefore.min ? "เลื่อนขึ้น" : "ย้ายไป"}ลีก${lgAfter.name} ${lgAfter.icon}</div>` : ""}
+          <p class="muted">ตอบถูก ${run.meCorrect}/${run.qs.length} · +${forfeit ? 0 : run.me} XP</p>
+        </div>
+        <button class="btn violet" id="again">จับคู่อีกรอบ 🎯</button>
+        <button class="btn secondary" id="arena">กลับสนามดวล</button></div>`;
+      bindBack(renderArena);
+      $("again").onclick = () => go(renderMatchmaking);
+      $("arena").onclick = () => go(renderArena);
+    });
+  }
+
+  // ---------- Local 2-player duel (same device) ----------
+  const P_KEYS = [["a", "s", "d", "f"], ["j", "k", "l", ";"]];
+
+  function renderLocalSetup() {
+    if (!guardArena()) return;
+    screen = "localsetup";
+    app.innerHTML = `${hud()}
+      <div class="narrow">
+      <h2>👥 ดวลกับเพื่อนข้าง ๆ</h2>
+      <div class="card">
+        <p>2 คนเล่นบนเครื่องเดียว เห็นโจทย์เดียวกัน ใครตอบถูกไวกว่าได้คะแนนมากกว่า · 10 ข้อ ข้อละ ${RULES.duelSeconds} วิ</p>
+        <div class="p2setup">
+          <label>ผู้เล่น 1 (ซ้าย)<input class="typebox" id="n1" value="ผู้เล่น 1" maxlength="16"><span class="muted">ปุ่ม <kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>F</kbd> หรือแตะปุ่มฝั่งซ้าย</span></label>
+          <label>ผู้เล่น 2 (ขวา)<input class="typebox" id="n2" value="ผู้เล่น 2" maxlength="16"><span class="muted">ปุ่ม <kbd>J</kbd><kbd>K</kbd><kbd>L</kbd><kbd>;</kbd> หรือแตะปุ่มฝั่งขวา</span></label>
+        </div>
+        <p class="muted">โหมดนี้เป็นการเล่นสนุก ไม่มีผลกับแต้มอันดับ</p>
+      </div>
+      <button class="btn violet" id="start">เริ่มดวล! ⚔️</button></div>`;
+    bindBack(renderArena);
+    $("start").onclick = () => {
+      const names = [$("n1").value.trim() || "ผู้เล่น 1", $("n2").value.trim() || "ผู้เล่น 2"];
+      go(startLocal, names);
+    };
+  }
+
+  function startLocal(names) {
+    const { words } = duelQuestions();
+    const qs = words.map(w => buildQ(w, Math.random() < 0.5 ? "meaning" : "reverse"));
+    renderLocalQ({ qs, i: 0, names, p: [0, 1].map(() => ({ score: 0, time: 0, correct: 0 })) });
+  }
+
+  function renderLocalQ(run) {
+    screen = "duel";
+    const q = run.qs[run.i], n = run.qs.length, limit = RULES.duelSeconds;
+    const panel = k => `
+      <div class="ppanel p${k + 1}" id="pp${k}">
+        <div class="row"><b>${esc(run.names[k])}</b><span class="spacer"></span><span class="score" id="ps${k}">${run.p[k].score}</span></div>
+        <div class="fighter pf" id="pf${k}">${Mascot.svg("idle", k ? "bot" : "player")}</div>
+        <div class="choices">${q.choices.map((c, i) => `<button class="choice" data-k="${k}" data-i="${i}"><kbd>${P_KEYS[k][i].toUpperCase()}</kbd>${esc(c)}</button>`).join("")}</div>
+        <div class="pstat muted" id="pst${k}">รอคำตอบ…</div>
+      </div>`;
+    app.innerHTML = `
+      <div class="wide-duel">
+      <header class="hud"><button class="back" id="back" aria-label="ออก">✕</button><b>ข้อ ${run.i + 1}/${n}</b><span class="spacer"></span><span class="chip">👥 ดวลกับเพื่อน</span></header>
+      <div class="card center qcard q-in">
+        <div class="prompt">${q.type === "meaning" ? "คำนี้แปลว่าอะไร?" : "เลือกคำภาษาอังกฤษของ"}</div>
+        <div class="qword">${q.type === "meaning" ? disp(q.word) : esc(q.word.m)}</div>
+        <div class="timer"><i id="bar"></i></div>
+      </div>
+      <div class="p2grid">${panel(0)}<div class="vs">VS</div>${panel(1)}</div></div>`;
+    $("back").onclick = () => { if (confirm("ออกจากดวล?")) go(renderArena); };
+    if (q.type === "meaning") setTimeout(() => speak(T(q.word)), 250);
+
+    const t0 = performance.now(), res = [null, null];
+    let ended = false, raf;
+    const answer = (k, i) => {
+      if (ended || res[k]) return;
+      const btn = app.querySelector(`.choice[data-k="${k}"][data-i="${i}"]`);
+      res[k] = { ok: q.choices[i] === q.answer, t: (performance.now() - t0) / 1000, btn };
+      btn.classList.add("picked");
+      app.querySelectorAll(`.choice[data-k="${k}"]`).forEach(b => b.disabled = true);
+      $("pst" + k).textContent = `ล็อกคำตอบแล้ว ✓ ${res[k].t.toFixed(1)} วิ`;
+      if (res[0] && res[1]) end();
+    };
+    app.querySelectorAll(".choice").forEach(b => b.onclick = () => answer(+b.dataset.k, +b.dataset.i));
+    onKeys(e => {
+      const key = e.key.toLowerCase();
+      P_KEYS.forEach((ks, k) => { const i = ks.indexOf(key); if (i >= 0) answer(k, i); });
+    });
+    const bar = $("bar");
+    const tick = () => {
+      const el = (performance.now() - t0) / 1000;
+      bar.style.transform = `scaleX(${clamp(1 - el / limit, 0, 1)})`;
+      bar.parentElement.classList.toggle("danger", el >= limit - 3);
+      if (el >= limit) return end();
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    onLeave(() => cancelAnimationFrame(raf));
+
+    function end() {
+      if (ended) return;
+      ended = true; cancelAnimationFrame(raf);
+      bar.parentElement.classList.remove("danger");
+      const pts = [0, 1].map(k => {
+        const r = res[k];
+        app.querySelectorAll(`.choice[data-k="${k}"]`).forEach(b => {
+          b.disabled = true;
+          if (q.choices[+b.dataset.i] === q.answer) b.classList.add("correct");
+          else if (r && b === r.btn) b.classList.add("wrong");
+        });
+        const p = r && r.ok ? pointsFor(r.t) : 0;
+        run.p[k].score += p;
+        if (r && r.ok) { run.p[k].time += r.t; run.p[k].correct++; }
+        $("ps" + k).textContent = run.p[k].score;
+        if (p) bump($("ps" + k));
+        $("pst" + k).textContent = !r ? "หมดเวลา" : r.ok ? `ถูก! ${r.t.toFixed(1)} วิ` : "ผิด";
+        showHit($("pf" + k), p, r || { t: limit });
+        return p;
+      });
+      if (pts[0] === 5 && pts[1] < 5) knock($("pf1"), 350);
+      if (pts[1] === 5 && pts[0] < 5) knock($("pf0"), 350);
+      later(() => { run.i++; run.i < n ? go(renderLocalQ, run) : go(renderLocalResult, run); }, 2000);
+    }
+  }
+
+  function renderLocalResult(run) {
+    screen = "result";
+    const [a, b] = run.p;
+    let w = a.score !== b.score ? (a.score > b.score ? 0 : 1) : a.time !== b.time && a.score > 0 ? (a.time < b.time ? 0 : 1) : -1;
+    if (w >= 0) setTimeout(() => confetti(90), 250);
+    const pose = k => w === -1 ? "idle" : w === k ? "win" : "lose";
+    app.innerHTML = `${hud()}
+      <div class="narrow">
+      <div class="card center">
+        <div class="arena">
+          <div class="fighter"><div class="who">${esc(run.names[0])}</div>${Mascot.svg(pose(0), "player")}<div class="score">${a.score}</div><div class="muted">ถูก ${a.correct}/10</div></div>
+          <div class="vs">VS</div>
+          <div class="fighter"><div class="who">${esc(run.names[1])}</div>${Mascot.svg(pose(1), "bot")}<div class="score">${b.score}</div><div class="muted">ถูก ${b.correct}/10</div></div>
+        </div>
+        <h2>${w === -1 ? "เสมอ!" : `${esc(run.names[w])} ชนะ! 🏆`}</h2>
+        ${a.score === b.score && w >= 0 ? `<p class="muted">คะแนนเท่ากัน ตัดสินด้วยเวลารวมในข้อที่ถูก (${a.time.toFixed(1)} / ${b.time.toFixed(1)} วิ)</p>` : ""}
+      </div>
+      <button class="btn violet" id="again">แก้มือ! ⚔️</button>
+      <button class="btn secondary" id="arena">กลับสนามดวล</button></div>`;
+    bindBack(renderArena);
+    $("again").onclick = () => go(startLocal, run.names);
+    $("arena").onclick = () => go(renderArena);
+  }
+
+  tickLives(); save();
+  go(renderHome);
+})();

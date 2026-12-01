@@ -1,0 +1,5 @@
+# local tool settings — not part of the game
+.claude/
+*.log
+Thumbs.db
+desktop.ini

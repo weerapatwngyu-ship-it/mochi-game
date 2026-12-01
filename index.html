@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>โมจิ ดวลคำศัพท์</title>
+  <meta name="description" content="เกมเรียนคำศัพท์ อังกฤษ (US/UK) จีน ไทย 300 ด่าน + ดวลความเร็ว">
+  <meta name="theme-color" content="#ff7a59">
+  <!-- installable app (Android / iPhone home screen) -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="โมจิ">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <main id="app" aria-live="polite"></main>
+  <script src="packs/en-th.js"></script>
+  <script src="packs/en-th-real-1.js"></script>
+  <script src="packs/en-th-real-2.js"></script>
+  <script src="packs/en-th-real-3.js"></script>
+  <script src="packs/en-th-real-4.js"></script>
+  <script src="packs/extra-1.js"></script>
+  <script src="packs/extra-2.js"></script>
+  <script src="packs/extra-3.js"></script>
+  <script src="js/mascot.js"></script>
+  <script src="js/app.js"></script>
+  <script>
+    // offline support for the installed app (needs https or localhost)
+    if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+  </script>
+</body>
+</html>
