@@ -184,6 +184,21 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; margin-right: 8px;
 .forms.big .form { font-size: 15px; padding: 5px 10px; }
 .feedback .forms { justify-content: flex-start; }
 
+/* ---------- Select → confirm, and the question countdown ---------- */
+.choice.selected { border-color: var(--violet); background: #f0ebff; box-shadow: 0 3px 0 #c9bbff, 0 0 0 3px rgba(124,92,255,.18); transform: translateY(-2px); }
+.choice.selected kbd { border-color: var(--violet); color: var(--violet); }
+.btn.confirm { margin-top: 12px; background: var(--violet); box-shadow: 0 4px 0 #5a3fd6; }
+.btn.confirm:disabled { background: #e9e4f5; color: var(--muted); box-shadow: 0 4px 0 #d8d0ea; opacity: 1; }
+.btn.confirm.ready { animation: goodpop .35s cubic-bezier(.3,1.7,.5,1); }
+.qtimer { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.qbar { flex: 1; height: 10px; background: var(--line); border-radius: 999px; overflow: hidden; }
+.qbar i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, var(--gold), #ffd36b); transform-origin: left; border-radius: 999px; }
+.qsec { font-size: 14px; font-weight: 800; color: var(--muted); min-width: 64px; text-align: right; }
+.qtimer.danger .qbar i { background: var(--bad); }
+.qtimer.danger .qsec { color: var(--bad); animation: tdanger .5s ease-in-out infinite; }
+.qtimer.stopped { opacity: .45; }
+.qtimer.stopped .qsec { animation: none; }
+
 /* ---------- Account card ---------- */
 .typebox.small { font-size: 16px; padding: 10px 12px; margin-bottom: 8px; }
 .acc-label { font-weight: 800; font-size: 14px; display: block; margin: 6px 0 4px; }

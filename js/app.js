@@ -330,7 +330,13 @@
     return [...shuffle([...Array(nM).fill("meaning"), ...Array(nL).fill("listen"), ...Array(nR).fill("reverse")]), ...Array(nT).fill("type")].slice(0, n);
   }
 
-  function questionHTML(q, { trap = false } = {}) {
+  // Countdown length per question: typing gets longer than choosing; easier stages get more time.
+  function secondsFor(q, t = 0.5) {
+    const base = q.type === "type" ? 25 : q.type === "listen" ? 18 : 15;
+    return Math.round(base * (1.3 - 0.5 * clamp(t, 0, 1)));
+  }
+
+  function questionHTML(q, { trap = false, seconds = 0 } = {}) {
     const w = q.word, L = LANG();
     let head = "";
     const langTag = `<span class="cc cc-${L.cc}">${L.cc}</span>`;
@@ -347,47 +353,99 @@
       body = `${hintText}<input class="typebox" id="typein" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${ph}"><button class="btn" id="typego">ส่งคำตอบ</button>`;
     } else {
       const pyOf = i => isZh() && q.type !== "meaning" && q.showPy && q.choiceWords[i].py ? `<small class="py">${esc(q.choiceWords[i].py)}</small>` : "";
-      body = `<div class="choices">${q.choices.map((c, i) => `<button class="choice ${q.removed.includes(c) ? "removed" : ""}" data-i="${i}"><kbd>${i + 1}</kbd><span class="ctext">${esc(c)}${pyOf(i)}</span></button>`).join("")}</div>`;
+      body = `<div class="choices">${q.choices.map((c, i) => `<button class="choice ${q.removed.includes(c) ? "removed" : ""}" data-i="${i}"><kbd>${i + 1}</kbd><span class="ctext">${esc(c)}${pyOf(i)}</span></button>`).join("")}</div>
+        <button class="btn confirm" id="confirm" disabled>เลือกคำตอบก่อน</button>`;
     }
-    return `<div class="card qcard">${tags}${head}${body}</div>`;
+    const timer = seconds ? `<div class="qtimer" id="qtimer"><div class="qbar"><i></i></div><span class="qsec">⏱ <b>${seconds}</b> วิ</span></div>` : "";
+    return `<div class="card qcard">${timer}${tags}${head}${body}</div>`;
   }
 
-  // Wire up a rendered question. onAnswer(correct) fires exactly once. Keys 1-4 pick a choice.
-  function bindQuestion(root, q, onAnswer) {
-    let done = false;
+  // Wire up a rendered question. onAnswer(correct, {timeout}) fires exactly once.
+  // Choices: tap (or key 1-4) to SELECT — you can change your mind — then confirm (button or Enter).
+  // opts.seconds: show a countdown; when it ends a selected/typed answer is submitted, otherwise it counts as wrong.
+  function bindQuestion(root, q, onAnswer, opts = {}) {
+    let done = false, selected = -1;
     root.querySelectorAll("[data-say]").forEach(b => b.onclick = () => speak(b.dataset.say));
     if (q.type === "listen" || q.type === "meaning") setTimeout(() => speak(T(q.word)), 250);
-    const finish = correct => {
+    const finish = (correct, info = {}) => {
       if (done) return; done = true;
+      clearInterval(iv);
+      const tm = root.querySelector("#qtimer"); if (tm) tm.classList.add("stopped");
       if (navigator.vibrate) navigator.vibrate(correct ? 25 : [60, 40, 60]); // phones: short buzz = right, double buzz = wrong
-      onAnswer(correct);
+      onAnswer(correct, info);
     };
+    let submitNow; // (fromTimeout) => true if an answer was produced
     if (q.type === "type") {
       const inp = root.querySelector("#typein"), btn = root.querySelector("#typego");
       inp.focus();
-      const submit = () => {
-        if (done || !inp.value.trim()) return;
+      submitNow = fromTimeout => {
+        if (done) return false;
+        if (!inp.value.trim()) {
+          if (!fromTimeout) return false;
+          inp.disabled = true; btn.disabled = true; inp.classList.add("wrong");
+          finish(false, { timeout: true }); return true;
+        }
         const ok = typedOK(inp.value, q.word);
         inp.disabled = true; btn.disabled = true;
         inp.classList.add(ok ? "right" : "wrong");
-        finish(ok);
+        finish(ok, { timeout: !!fromTimeout }); return true;
       };
-      btn.onclick = submit;
-      inp.onkeydown = e => { if (e.key === "Enter") submit(); };
+      btn.onclick = () => submitNow(false);
+      inp.onkeydown = e => { if (e.key === "Enter") submitNow(false); };
     } else {
-      root.querySelectorAll(".choice").forEach(b => b.onclick = () => {
+      const confirmBtn = root.querySelector("#confirm");
+      const select = i => {
         if (done) return;
-        const ok = q.choices[+b.dataset.i] === q.answer;
+        const b = root.querySelector(`.choice[data-i="${i}"]`);
+        if (!b || b.classList.contains("removed")) return;
+        selected = i;
+        root.querySelectorAll(".choice").forEach(x => x.classList.toggle("selected", x === b));
+        confirmBtn.disabled = false;
+        confirmBtn.innerHTML = `ยืนยันคำตอบ ✓ <kbd>Enter</kbd>`;
+        bump(confirmBtn, "ready");
+      };
+      submitNow = fromTimeout => {
+        if (done) return false;
+        if (selected < 0) {
+          if (!fromTimeout) return false;
+          revealChoices(root, q); confirmBtn.disabled = true; confirmBtn.textContent = "⏰ หมดเวลา";
+          finish(false, { timeout: true }); return true;
+        }
+        const b = root.querySelector(`.choice[data-i="${selected}"]`);
+        const ok = q.choices[selected] === q.answer;
         revealChoices(root, q, b);
-        finish(ok);
-      });
+        confirmBtn.disabled = true; confirmBtn.textContent = ok ? "ถูกต้อง ✓" : "ยังไม่ถูก";
+        finish(ok, { timeout: !!fromTimeout }); return true;
+      };
+      root.querySelectorAll(".choice").forEach(b => b.onclick = () => select(+b.dataset.i));
+      confirmBtn.onclick = () => submitNow(false);
       onKeys(e => {
-        if (done || !/^[1-4]$/.test(e.key)) return;
-        const b = root.querySelector(`.choice[data-i="${+e.key - 1}"]`);
-        if (b && !b.classList.contains("removed")) b.click();
+        if (done) return;
+        if (/^[1-4]$/.test(e.key)) select(+e.key - 1);
+        else if (e.key === "Enter" && selected >= 0) { e.preventDefault(); submitNow(false); }
       });
     }
-    return { lock: () => { done = true; revealChoices(root, q); const i = root.querySelector("#typein"); if (i) i.disabled = true; } };
+    // countdown on wall-clock time: it keeps running if the player switches apps (no pausing to look words up)
+    let iv = null;
+    if (opts.seconds) {
+      const box = root.querySelector("#qtimer"), bar = box.querySelector(".qbar i"), num = box.querySelector(".qsec b");
+      const t0 = Date.now(), total = opts.seconds * 1000;
+      const tick = () => {
+        if (done) { clearInterval(iv); return; }
+        const left = Math.max(0, total - (Date.now() - t0));
+        bar.style.transform = `scaleX(${left / total})`;
+        num.textContent = Math.ceil(left / 1000);
+        box.classList.toggle("danger", left <= 5000);
+        if (left <= 0) { clearInterval(iv); submitNow(true); }
+      };
+      iv = setInterval(tick, 100);
+      tick();
+      onLeave(() => clearInterval(iv));
+    }
+    return {
+      lock: () => { done = true; clearInterval(iv); revealChoices(root, q); const i = root.querySelector("#typein"); if (i) i.disabled = true; const c = root.querySelector("#confirm"); if (c) c.disabled = true; },
+      timeout: () => submitNow(true)   // used by duels, which keep their own clock
+    };
   }
   function revealChoices(root, q, picked) {
     root.querySelectorAll(".choice").forEach(b => {
@@ -803,11 +861,12 @@
           ? `<div class="bossbox"><div class="hpbar"><i id="hp" style="width:${bossHP / need * 100}%"></i></div><span class="boss-ico" id="bossico">${s.icon}</span><span class="muted" id="hptext">HP ${bossHP}</span></div>`
           : `<div class="bubble" id="say">ตอบถูก ${run.correct} ข้อ</div>`}
       </div>
-      <div id="q">${questionHTML(q)}</div>
+      <div id="q">${questionHTML(q, { seconds: secondsFor(q, run.t) })}</div>
       <div id="fb"></div></div>`;
     bindBack();
     const m = $("m");
-    bindQuestion($("q"), q, ok => {
+    const timed = { seconds: secondsFor(q, run.t) };
+    bindQuestion($("q"), q, (ok, info) => {
       if (q.retry) {
         if (!ok) { record(q.word.id, false); queueCorrection(run, q); }
       } else {
@@ -833,12 +892,12 @@
       }
       const w = q.word;
       $("fb").innerHTML = `
-        <div class="feedback ${ok ? "good" : "bad"}">${ok ? (q.retry ? "แก้ตัวสำเร็จ!" : "ถูกต้อง!") : "ยังไม่ถูก"} · <b>${disp(w)}</b> = ${esc(w.m)}${formsLine(w)}<br><span style="font-weight:400">${esc(w.ex)} — ${esc(w.exm)}</span>${!ok && run.correction && (run.attempts[w.id] || 0) <= 3 ? `<br><span class="fb-note">✍️ คำนี้จะกลับมาให้แก้ตัวท้ายด่าน</span>` : ""}</div>
+        <div class="feedback ${ok ? "good" : "bad"}">${ok ? (q.retry ? "แก้ตัวสำเร็จ!" : "ถูกต้อง!") : info.timeout ? "⏰ หมดเวลา" : "ยังไม่ถูก"} · <b>${disp(w)}</b> = ${esc(w.m)}${formsLine(w)}<br><span style="font-weight:400">${esc(w.ex)} — ${esc(w.exm)}</span>${!ok && run.correction && (run.attempts[w.id] || 0) <= 3 ? `<br><span class="fb-note">✍️ คำนี้จะกลับมาให้แก้ตัวท้ายด่าน</span>` : ""}</div>
         <div style="height:12px"></div><button class="btn" id="nx">${run.i === n - 1 ? "ดูผล" : "ถัดไป"} <kbd>Enter</kbd></button>`;
       const nx = $("nx");
       setTimeout(() => nx.focus(), 50);
       nx.onclick = () => { run.i++; run.i < n ? go(renderTestQ, run) : go(renderTestResult, run); };
-    });
+    }, timed);
   }
 
   function renderTestResult(run) {
@@ -936,14 +995,14 @@
     app.innerHTML = `${hud()}<div class="narrow">
       <div class="row"><b>💗 ทบทวนแลกชีวิต</b><span class="spacer"></span><span class="muted">ถูก ${RULES.reviewNeed}/${n} ได้ +1 ชีวิต</span></div>
       <div class="row"><div class="progress"><i style="width:${run.i / n * 100}%"></i></div><span class="muted">${run.i + 1}/${n}</span></div>
-      <div id="q">${questionHTML(q, { trap: state.missed.includes(q.word.id) })}</div><div id="fb"></div></div>`;
+      <div id="q">${questionHTML(q, { trap: state.missed.includes(q.word.id), seconds: secondsFor(q, 0.5) })}</div><div id="fb"></div></div>`;
     bindBack();
-    bindQuestion($("q"), q, ok => {
+    bindQuestion($("q"), q, (ok, info) => {
       record(q.word.id, ok); if (ok) run.correct++; save();
-      $("fb").innerHTML = `<div class="feedback ${ok ? "good" : "bad"}">${ok ? "ถูกต้อง!" : "ยังไม่ถูก"} · <b>${disp(q.word)}</b> = ${esc(q.word.m)}</div><div style="height:12px"></div><button class="btn" id="nx">ถัดไป <kbd>Enter</kbd></button>`;
+      $("fb").innerHTML = `<div class="feedback ${ok ? "good" : "bad"}">${ok ? "ถูกต้อง!" : info.timeout ? "⏰ หมดเวลา" : "ยังไม่ถูก"} · <b>${disp(q.word)}</b> = ${esc(q.word.m)}</div><div style="height:12px"></div><button class="btn" id="nx">ถัดไป <kbd>Enter</kbd></button>`;
       const nx = $("nx"); setTimeout(() => nx.focus(), 50);
       nx.onclick = () => { run.i++; run.i < n ? go(renderReviewQ, run) : go(renderReviewResult, run); };
-    });
+    }, { seconds: secondsFor(q, 0.5) });
   }
   function renderReviewResult(run) {
     screen = "result";
@@ -1141,22 +1200,39 @@
     box.innerHTML = questionHTML(q);
     box.querySelectorAll("[data-say]").forEach(b => b.onclick = () => speak(b.dataset.say));
     if (q.type === "listen" || q.type === "meaning") setTimeout(() => speak(T(word)), 200);
-    let answered = false;
-    const pick = async i => {
+    // select first (can change), then confirm; the server times the moment you confirm
+    let answered = false, selected = -1;
+    const confirmBtn = box.querySelector("#confirm");
+    const select = i => {
       if (answered || run.shown !== qi || run.finished) return;
+      const b = box.querySelector(`.choice[data-i="${i}"]`); if (!b) return;
+      selected = i;
+      box.querySelectorAll(".choice").forEach(x => x.classList.toggle("selected", x === b));
+      confirmBtn.disabled = false; confirmBtn.innerHTML = `ยืนยันคำตอบ ✓ <kbd>Enter</kbd>`;
+      bump(confirmBtn, "ready");
+    };
+    const send = async () => {
+      if (answered || selected < 0 || run.shown !== qi || run.finished) return;
       answered = true;
-      const b = box.querySelector(`.choice[data-i="${i}"]`);
+      const b = box.querySelector(`.choice[data-i="${selected}"]`);
       b.classList.add("picked");
       box.querySelectorAll(".choice").forEach(x => x.disabled = true);
+      confirmBtn.disabled = true; confirmBtn.textContent = "ส่งคำตอบแล้ว…";
       try {
-        const a = await Online.submit(run.m.id, qi, opts[i].id);
+        const a = await Online.submit(run.m.id, qi, opts[selected].id);
         b.classList.add(a.correct ? "correct" : "wrong");
+        confirmBtn.textContent = a.correct ? "ถูกต้อง ✓" : "ยังไม่ถูก";
         if (navigator.vibrate) navigator.vibrate(a.correct ? 25 : [60, 40, 60]);
         $("mestat").textContent = a.correct ? `ถูก ${a.elapsed.toFixed(1)} วิ` : "ผิด";
-      } catch (e) { $("mestat").textContent = "ส่งไม่ทัน"; }
+      } catch (e) { $("mestat").textContent = "ส่งไม่ทัน"; confirmBtn.textContent = "ส่งไม่ทัน"; }
     };
-    box.querySelectorAll(".choice").forEach(b => b.onclick = () => pick(+b.dataset.i));
-    onKeys(e => { if (/^[1-4]$/.test(e.key)) pick(+e.key - 1); });
+    box.querySelectorAll(".choice").forEach(b => b.onclick = () => select(+b.dataset.i));
+    confirmBtn.onclick = send;
+    onKeys(e => {
+      if (run.shown !== qi) return;
+      if (/^[1-4]$/.test(e.key)) select(+e.key - 1);
+      else if (e.key === "Enter" && selected >= 0) { e.preventDefault(); send(); }
+    });
     // timer on the server's clock; after the deadline, nudge the server so a silent player can't stall the game
     const start = new Date(run.m.q_started_at).getTime();
     const bar = $("bar"), ladderEls = [...document.querySelectorAll("#ladder span")];
@@ -1166,9 +1242,11 @@
       bar.style.transform = `scaleX(${clamp(1 - el / RULES.duelSeconds, 0, 1)})`;
       ladderEls.forEach(s => s.classList.toggle("on", +s.dataset.p === pointsFor(el) && !answered));
       bar.parentElement.classList.toggle("danger", el >= RULES.duelSeconds - 3 && !answered);
+      // a selected-but-unconfirmed answer is sent just before the server closes the question
+      if (!answered && selected >= 0 && el >= RULES.duelSeconds - 0.3) send();
       if (el >= RULES.duelSeconds + 0.6) {
         bar.parentElement.classList.remove("danger");
-        if (!answered) { answered = true; box.querySelectorAll(".choice").forEach(x => x.disabled = true); $("mestat").textContent = "หมดเวลา"; }
+        if (!answered) { answered = true; box.querySelectorAll(".choice").forEach(x => x.disabled = true); confirmBtn.disabled = true; confirmBtn.textContent = "⏰ หมดเวลา"; $("mestat").textContent = "หมดเวลา"; }
         clearInterval(run.tickIv);
         run.tickIv = setInterval(() => { if (run.m.current_q === qi && run.m.status === "active") Online.tick(run.m.id); else clearInterval(run.tickIv); }, 1500);
         Online.tick(run.m.id);
@@ -1376,7 +1454,11 @@
     const botOk = Math.random() < run.opp.acc;
     if (botAt < limit) later(() => { botRes = { ok: botOk, t: botAt }; const st = $("botstat"); if (st) st.textContent = "ตอบแล้ว!"; maybeEnd(); }, botAt * 1000);
 
-    const handle = bindQuestion($("q"), q, ok => { meRes = { ok, t: (performance.now() - t0) / 1000 }; maybeEnd(); });
+    // speed is measured at the moment you CONFIRM; a selection left unconfirmed is sent when time runs out
+    const handle = bindQuestion($("q"), q, (ok, info) => {
+      meRes = { ok, t: Math.min((performance.now() - t0) / 1000, limit), timeout: !!info.timeout && !ok };
+      maybeEnd();
+    });
 
     const tick = () => {
       const el = (performance.now() - t0) / 1000;
@@ -1384,7 +1466,12 @@
       const p = pointsFor(el);
       ladderEls.forEach(s => s.classList.toggle("on", +s.dataset.p === p && !meRes));
       bar.parentElement.classList.toggle("danger", el >= limit - 3 && !meRes);
-      if (el >= limit) { if (!meRes) { meRes = { ok: false, t: limit, timeout: true }; handle.lock(); } if (!botRes) botRes = { ok: false, t: limit }; maybeEnd(); return; }
+      if (el >= limit) {
+        if (!meRes) handle.timeout();
+        if (!meRes) { meRes = { ok: false, t: limit, timeout: true }; handle.lock(); }
+        if (!botRes) botRes = { ok: false, t: limit };
+        maybeEnd(); return;
+      }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
