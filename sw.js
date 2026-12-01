@@ -1,11 +1,12 @@
 // Service worker: lets the installed app open and play offline.
 // Bump VERSION whenever you change any game file, so phones fetch the new version.
-const VERSION = "mochi-v4";
+const VERSION = "mochi-v5";
 const FILES = [
   "./", "index.html", "manifest.webmanifest",
   "css/styles.css", "js/app.js", "js/mascot.js", "js/config.js", "js/online.js",
   "packs/en-th.js", "packs/en-th-real-1.js", "packs/en-th-real-2.js", "packs/en-th-real-3.js", "packs/en-th-real-4.js",
   "packs/extra-1.js", "packs/extra-2.js", "packs/extra-3.js",
+  "packs/extra-ja-1.js", "packs/extra-ja-2.js", "packs/extra-ja-3.js",
   "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png"
 ];
 

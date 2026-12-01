@@ -86,22 +86,44 @@
     if (us) w.us = us;
   });
   if (missingZh) console.warn("words without Chinese:", missingZh);
+  // Japanese: packs/extra-ja-*.js — WORD_JA["thank you"] = "ありがとう|ありがとう|arigatou" (written | kana reading | romaji)
+  const JA = window.WORD_JA || {};
+  let missingJa = 0;
+  ALL.forEach(w => {
+    const e = JA[w.w];
+    if (!e) { missingJa++; return; }
+    const [ja, kana, ro] = e.split("|");
+    w.ja = ja; w.kana = kana; w.ro = ro;
+  });
+  if (missingJa) console.warn("words without Japanese:", missingJa);
   const LANGS = {
     "en-US": { name: "อังกฤษ (อเมริกัน)", short: "อังกฤษ", cc: "US", tts: "en-US", form: w => w.us || w.w },
     "en-GB": { name: "อังกฤษ (บริติช)", short: "อังกฤษ", cc: "UK", tts: "en-GB", form: w => w.uk || w.w },
-    "zh": { name: "จีนกลาง", short: "จีน", cc: "CN", tts: "zh-CN", form: w => w.zh }
+    "zh": { name: "จีนกลาง", short: "จีน", cc: "CN", tts: "zh-CN", form: w => w.zh },
+    "ja": { name: "ญี่ปุ่น", short: "ญี่ปุ่น", cc: "JP", tts: "ja-JP", form: w => w.ja }
   };
   const LANG = () => LANGS[state.lang] || LANGS["en-US"];
   const isZh = () => state.lang === "zh";
+  const isJa = () => state.lang === "ja";
   const T = w => LANG().form(w) || w.w;              // the word in the language being learned
   const hasForm = w => !!LANG().form(w);
   const stripPy = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/v/g, "u").replace(/[\s'’-]/g, "");
+  // Romaji: accept Hepburn or Kunrei spellings, long vowels written any way (ō / ou / oo), を as o or wo
+  const normRo = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z]/g, "")
+    .replace(/sh([auo])/g, "sy$1").replace(/shi/g, "si").replace(/ch([auo])/g, "ty$1").replace(/chi/g, "ti")
+    .replace(/tsu/g, "tu").replace(/fu/g, "hu").replace(/j([auo])/g, "zy$1").replace(/ji/g, "zi").replace(/wo/g, "o")
+    .replace(/([aeiou])\1+/g, "$1").replace(/ou/g, "o").replace(/ei/g, "e");
+  const noSpace = s => s.replace(/[\s　]/g, "");
   function typedOK(input, w) {
-    if (isZh()) { const a = input.trim(); return a === w.zh || (!!w.py && stripPy(a) === stripPy(w.py)); }
+    const a = input.trim();
+    if (isZh()) return a === w.zh || (!!w.py && stripPy(a) === stripPy(w.py));
+    if (isJa()) return noSpace(a) === noSpace(w.ja) || noSpace(a) === noSpace(w.kana || "") || (!!w.ro && normRo(a) === normRo(w.ro));
     return norm(input) === norm(T(w));
   }
-  // word as shown on screen; Chinese gets pinyin underneath when the stage is easy enough
-  const disp = (w, showPy = true) => esc(T(w)) + (isZh() && showPy && w.py ? `<span class="py">${esc(w.py)}</span>` : "");
+  // reading shown under the word: pinyin for Chinese, kana for Japanese words written with kanji
+  const reading = w => isZh() ? (w.py || "") : isJa() && w.kana && w.kana !== w.ja ? w.kana : "";
+  // word as shown on screen; the reading appears underneath when the stage is easy enough
+  const disp = (w, showPy = true) => esc(T(w)) + (showPy && reading(w) ? `<span class="py">${esc(reading(w))}</span>` : "");
   // All four forms of a word in one row; each one can be tapped to hear it in its own accent
   const ccB = code => `<span class="cc cc-${code}">${code}</span>`;
   function formsLine(w, big = false) {
@@ -110,6 +132,7 @@
       <button class="form ${state.lang === "en-US" ? "cur" : ""}" data-say="${esc(us)}" data-lang="en-US">${ccB("US")} ${esc(us)}</button>
       <button class="form ${state.lang === "en-GB" ? "cur" : ""} ${differs ? "differs" : ""}" data-say="${esc(uk)}" data-lang="en-GB">${ccB("UK")} ${esc(uk)}${differs ? ` <i>ต่างจาก US</i>` : ""}</button>
       ${w.zh ? `<button class="form ${isZh() ? "cur" : ""}" data-say="${esc(w.zh)}" data-lang="zh-CN">${ccB("CN")} ${esc(w.zh)} <small>${esc(w.py || "")}</small></button>` : ""}
+      ${w.ja ? `<button class="form ${isJa() ? "cur" : ""}" data-say="${esc(w.ja)}" data-lang="ja-JP">${ccB("JP")} ${esc(w.ja)}${w.kana && w.kana !== w.ja ? ` <small>${esc(w.kana)}</small>` : ""}</button>` : ""}
       <span class="form">${ccB("TH")} ${esc(w.m)}</span>
     </div>`;
   }
@@ -347,12 +370,13 @@
     const tags = (trap ? `<div class="trap">⚠️ กับดัก: คำที่เคยพลาด</div> ` : "") + (q.hint ? `<div class="hint">💡 โหมดใบ้</div>` : "");
     let body;
     if (q.type === "type") {
-      const key = isZh() ? stripPy(w.py || "") : T(w);
-      const hintText = q.typeHint ? `<p class="muted">💡 ขึ้นต้นด้วย “${esc(key[0] || "")}” · ${key.length} ตัวอักษร${isZh() ? " (พินอิน)" : ""}</p>` : "";
-      const ph = isZh() ? "พิมพ์พินอิน (ไม่ต้องใส่วรรณยุกต์) หรือตัวจีน แล้วกด Enter" : "พิมพ์คำตอบ แล้วกด Enter";
+      const key = isZh() ? stripPy(w.py || "") : isJa() ? (w.ro || "") : T(w);
+      const hintText = q.typeHint ? `<p class="muted">💡 ขึ้นต้นด้วย “${esc(key[0] || "")}” · ${key.length} ตัวอักษร${isZh() ? " (พินอิน)" : isJa() ? ` (โรมาจิ) · อ่านว่า ${esc(w.kana || "")}` : ""}</p>` : "";
+      const ph = isZh() ? "พิมพ์พินอิน (ไม่ต้องใส่วรรณยุกต์) หรือตัวจีน แล้วกด Enter"
+        : isJa() ? "พิมพ์โรมาจิ (เช่น arigatou) หรือคานะ แล้วกด Enter" : "พิมพ์คำตอบ แล้วกด Enter";
       body = `${hintText}<input class="typebox" id="typein" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${ph}"><button class="btn" id="typego">ส่งคำตอบ</button>`;
     } else {
-      const pyOf = i => isZh() && q.type !== "meaning" && q.showPy && q.choiceWords[i].py ? `<small class="py">${esc(q.choiceWords[i].py)}</small>` : "";
+      const pyOf = i => q.type !== "meaning" && q.showPy && reading(q.choiceWords[i]) ? `<small class="py">${esc(reading(q.choiceWords[i]))}</small>` : "";
       body = `<div class="choices">${q.choices.map((c, i) => `<button class="choice ${q.removed.includes(c) ? "removed" : ""}" data-i="${i}"><kbd>${i + 1}</kbd><span class="ctext">${esc(c)}${pyOf(i)}</span></button>`).join("")}</div>
         <button class="btn confirm" id="confirm" disabled>เลือกคำตอบก่อน</button>`;
     }
@@ -564,7 +588,7 @@
     return `<div class="card langcard">
       <div class="row"><h3>🌐 ภาษาที่เรียน</h3></div>
       <div class="langs">${Object.entries(LANGS).map(([code, L]) => `<button class="lang ${code === state.lang ? "on" : ""}" data-lang="${code}">${ccB(L.cc)} ${L.name}</button>`).join("")}</div>
-      <p class="muted">ทุกคำมีครบ ${ccB("US")} ${ccB("UK")} ${ccB("CN")} ${ccB("TH")} · ความคืบหน้าแยกตามภาษา</p>
+      <p class="muted">ทุกคำมีครบ ${ccB("US")} ${ccB("UK")} ${ccB("CN")} ${ccB("JP")} ${ccB("TH")} · ความคืบหน้าแยกตามภาษา</p>
     </div>`;
   }
 

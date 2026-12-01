@@ -69,7 +69,7 @@ create policy "update own save" on public.saves for update using (auth.uid() = u
 -- ---------- ratings (one per learning language) ----------
 create table public.ratings (
   user_id uuid not null references public.profiles on delete cascade,
-  lang text not null check (lang in ('en-US', 'en-GB', 'zh')),
+  lang text not null check (lang in ('en-US', 'en-GB', 'zh', 'ja')),
   rating int not null default 1000,
   wins int not null default 0,
   losses int not null default 0,
@@ -91,7 +91,7 @@ create policy "duel words are public" on public.duel_words for select using (tru
 -- ---------- matches ----------
 create table public.matches (
   id uuid primary key default gen_random_uuid(),
-  lang text not null check (lang in ('en-US', 'en-GB', 'zh')),
+  lang text not null check (lang in ('en-US', 'en-GB', 'zh', 'ja')),
   status text not null default 'waiting' check (status in ('waiting', 'active', 'done', 'cancelled')),
   p1 uuid not null references public.profiles,
   p2 uuid references public.profiles,
