@@ -96,6 +96,11 @@
     w.ja = ja; w.kana = kana; w.ro = ro;
   });
   if (missingJa) console.warn("words without Japanese:", missingJa);
+  // Recorded audio for Chinese / Japanese (audio/zh/<name>.m4a, audio/ja/<name>.m4a, made by tools/make-voice.ps1),
+  // so players hear these words without installing voices on their phone. Same file-name rule as the tool.
+  const audioName = s => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const AUDIO = { zh: {}, ja: {} };
+  ALL.forEach(w => { if (w.zh) AUDIO.zh[w.zh] = audioName(w.w); if (w.ja) AUDIO.ja[w.ja] = audioName(w.w); });
   const LANGS = {
     "en-US": { name: "อังกฤษ (อเมริกัน)", short: "อังกฤษ", cc: "US", tts: "en-US", form: w => w.us || w.w },
     "en-GB": { name: "อังกฤษ (บริติช)", short: "อังกฤษ", cc: "UK", tts: "en-GB", form: w => w.uk || w.w },
@@ -239,11 +244,28 @@
     setTimeout(() => t.remove(), 20000);
   }
 
-  let lastUtter = null;
+  let lastUtter = null, player = null;
   function speak(text, lang) {
     if (!text) return;
     const who = talker();
     lang = lang || LANG().tts;
+    // Chinese / Japanese words: play the recorded file first; device voice only if the file is missing
+    const base = lang.slice(0, 2), file = AUDIO[base] && AUDIO[base][text];
+    if (file) {
+      if (player) player.pause();
+      if (hasTTS) speechSynthesis.cancel();
+      const a = player = new Audio(`audio/${base}/${file}.m4a`);
+      Mascot.talk(who, talkMs(text) + 400);
+      a.onplaying = () => Mascot.talk(who, (a.duration || 1.5) * 1000 + 200);
+      a.onended = () => Mascot.talk(who, 0);
+      a.onerror = () => { if (player === a) speakVoice(text, lang, who); };
+      a.play().catch(e => { if (e.name !== "NotAllowedError" && player === a) speakVoice(text, lang, who); });
+      return;
+    }
+    speakVoice(text, lang, who);
+  }
+  function speakVoice(text, lang, who) {
+    if (player && !player.paused) player.pause();
     if (!hasTTS) { Mascot.talk(who, talkMs(text) + 400); return; }
     voicesReady.then(() => {
       const v = voiceFor(lang);
@@ -351,6 +373,55 @@
     document.body.appendChild(box);
     setTimeout(() => box.remove(), 1000);
   }
+  // ---------- Sound effects (made with Web Audio, no files) ----------
+  const SFX = (() => {
+    let ctx = null;
+    const on = () => state.sound !== "off";
+    const ac = () => {
+      if (!ctx) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; ctx = new C(); }
+      if (ctx.state === "suspended") ctx.resume();
+      return ctx;
+    };
+    // phones only allow sound after a tap: wake the audio on the first one
+    ["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => { if (on()) ac(); }, { once: true, capture: true }));
+    function tone(freq, start, dur, { type = "triangle", vol = 0.25, to = null, attack = 0.005 } = {}) {
+      const c = ac(); if (!c) return;
+      const t = c.currentTime + start, o = c.createOscillator(), g = c.createGain();
+      o.type = type; o.frequency.setValueAtTime(freq, t);
+      if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g).connect(c.destination); o.start(t); o.stop(t + dur + 0.02);
+    }
+    // filtered noise: whoosh (rising) / crackle
+    function noise(start, dur, { from = 400, to = 3000, vol = 0.3, q = 1.2 } = {}) {
+      const c = ac(); if (!c) return;
+      const t = c.currentTime + start, len = Math.ceil(c.sampleRate * dur), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+      s.buffer = buf; f.type = "bandpass"; f.Q.value = q;
+      f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(to, t + dur);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      s.connect(f).connect(g).connect(c.destination); s.start(t); s.stop(t + dur);
+    }
+    const crackle = (start, dur, n, vol) => { for (let i = 0; i < n; i++) noise(start + rand(0, dur), 0.04, { from: 2500, to: 5000, vol, q: 4 }); };
+    return {
+      on,
+      correct() { if (!on()) return; tone(880, 0, 0.12, { vol: 0.22 }); tone(1318.5, 0.09, 0.28, { vol: 0.22 }); tone(2637, 0.09, 0.18, { type: "sine", vol: 0.06 }); },
+      wrong() { if (!on()) return; tone(220, 0, 0.18, { type: "square", vol: 0.08, to: 180 }); tone(160, 0.15, 0.32, { type: "square", vol: 0.08, to: 110 }); },
+      timeout() { if (!on()) return; [0, 0.14, 0.28].forEach(s => tone(660, s, 0.08, { type: "square", vol: 0.06 })); tone(330, 0.42, 0.35, { type: "square", vol: 0.07, to: 200 }); },
+      tick() { if (!on()) return; tone(1200, 0, 0.04, { type: "square", vol: 0.04 }); },
+      fire(tier) {
+        if (!on()) return;
+        noise(0, 0.5 + tier * 0.15, { from: 300, to: 2500 + tier * 800, vol: 0.25 + tier * 0.08 });        // whoosh
+        crackle(0.15, 0.8 + tier * 0.3, 6 * tier, 0.12 + tier * 0.03);                                       // fire crackle
+        const notes = tier === 1 ? [523, 659, 784] : tier === 2 ? [523, 659, 784, 1047] : [392, 523, 659, 784, 1047, 1319];
+        notes.forEach((f, i) => tone(f, 0.12 + i * (tier === 3 ? 0.07 : 0.09), 0.35, { type: "sawtooth", vol: 0.07 }));
+        if (tier >= 2) tone(1568, 0.12 + notes.length * 0.09, 0.6, { type: "triangle", vol: 0.12 });
+        if (tier === 3) { tone(55, 0, 1.2, { type: "sine", vol: 0.5, to: 40, attack: 0.05 }); noise(0.4, 1.0, { from: 150, to: 400, vol: 0.35, q: 0.7 }); }  // rumble
+      }
+    };
+  })();
+
   // Streak fire: big flames across the whole screen. x3 = fire, x5 = bigger, x10+ = inferno with a screen shake.
   const FIRE_TIERS = [3, 5, 10];
   const isFireStep = n => FIRE_TIERS.includes(n) || (n > 10 && n % 5 === 0);
@@ -367,6 +438,7 @@
     box.innerHTML = `<div class="fire-glow"></div>${flames}
       <div class="fire-core"><span class="fire-big">🔥</span><b>x${n}</b><small>${label}</small></div>`;
     document.body.appendChild(box);
+    SFX.fire(tier);
     if (tier === 3 && !calm()) bump(document.body, "quake");
     if (navigator.vibrate) navigator.vibrate(tier === 3 ? [40, 30, 40, 30, 80] : tier === 2 ? [40, 30, 60] : 40);
     const t = setTimeout(() => box.remove(), 1500 + tier * 300);
@@ -646,6 +718,7 @@
       clearInterval(iv);
       const tm = root.querySelector("#qtimer"); if (tm) tm.classList.add("stopped");
       if (navigator.vibrate) navigator.vibrate(correct ? 25 : [60, 40, 60]); // phones: short buzz = right, double buzz = wrong
+      correct ? SFX.correct() : info.timeout ? SFX.timeout() : SFX.wrong();
       onAnswer(correct, info);
     };
     let submitNow; // (fromTimeout) => true if an answer was produced
@@ -841,6 +914,8 @@
       <p class="muted">ทุกคำมีครบ ${ccB("US")} ${ccB("UK")} ${ccB("CN")} ${ccB("JP")} ${ccB("TH")} · ความคืบหน้าแยกตามภาษา</p>
       <div class="row motion-row"><span>✨ ภาพเคลื่อนไหว</span><span class="spacer"></span>
         <button class="toggle ${calm() ? "" : "on"}" id="motion" role="switch" aria-checked="${!calm()}"><i></i><span>${calm() ? "ปิด" : "เปิด"}</span></button></div>
+      <div class="row motion-row"><span>🔔 เสียงเอฟเฟกต์</span><span class="spacer"></span>
+        <button class="toggle ${SFX.on() ? "on" : ""}" id="sfx" role="switch" aria-checked="${SFX.on()}"><i></i><span>${SFX.on() ? "เปิด" : "ปิด"}</span></button></div>
     </div>`;
   }
 
@@ -993,6 +1068,7 @@
       hero.querySelector(".mascot-wrap").onclick = () => { Mascot.setPose(hero, "happy", 1400); mascotSay(hb, pick(chat), hero); };
     }
     app.querySelectorAll("#motion").forEach(b => b.onclick = () => { state.motion = calm() ? "full" : "low"; save(); applyMotion(); go(renderHome); });
+    app.querySelectorAll("#sfx").forEach(b => b.onclick = () => { state.sound = SFX.on() ? "off" : "on"; save(); SFX.correct(); go(renderHome); });
     bindAccountCard();
     const jumpCur = () => { const c = app.querySelector(".node.current"); if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); };
     $("jumpcur").onclick = jumpCur;
@@ -1539,7 +1615,7 @@
       try {
         const a = await Online.submit(run.m.id, qi, opts[selected].id);
         b.classList.add(a.correct ? "correct" : "wrong");
-        if (a.correct) burst(b, 8); else edgeFlash("bad");
+        if (a.correct) { burst(b, 8); SFX.correct(); } else { edgeFlash("bad"); SFX.wrong(); }
         confirmBtn.textContent = a.correct ? "ถูกต้อง ✓" : "ยังไม่ถูก";
         if (navigator.vibrate) navigator.vibrate(a.correct ? 25 : [60, 40, 60]);
         $("mestat").textContent = a.correct ? `ถูก ${a.elapsed.toFixed(1)} วิ` : "ผิด";
@@ -1995,6 +2071,7 @@
         showHit($("pf" + k), p, r || { t: limit });
         return p;
       });
+      pts[0] || pts[1] ? SFX.correct() : SFX.wrong();
       if (pts[0] === 5 && pts[1] < 5) knock($("pf1"), 350);
       if (pts[1] === 5 && pts[0] < 5) knock($("pf0"), 350);
       later(() => { run.i++; run.i < n ? go(renderLocalQ, run) : go(renderLocalResult, run); }, 2000);
