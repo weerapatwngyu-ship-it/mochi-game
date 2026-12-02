@@ -214,6 +214,8 @@
     return exact[0] || family[0] || null;
   }
   const warnedNoVoice = new Set();
+  // the voice did play after all: take the warning away
+  const clearVoiceNote = lang => document.querySelectorAll(`.voice-help[data-lang="${lang.split("-")[0]}"]`).forEach(t => t.remove());
   const IS_ANDROID = /Android/i.test(navigator.userAgent), IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
   function noVoiceNote(lang) {
     const base = lang.split("-")[0];
@@ -231,6 +233,7 @@
     const t = document.createElement("div");
     t.className = "toast voice-help";
     t.innerHTML = `<b>🔇 เครื่องนี้ยังไม่มีเสียงอ่านภาษา${name}</b>${how}<button class="btn secondary" type="button">เข้าใจแล้ว</button>`;
+    t.dataset.lang = base;
     t.querySelector("button").onclick = () => t.remove();
     document.body.appendChild(t);
     setTimeout(() => t.remove(), 20000);
@@ -252,21 +255,21 @@
       if (v) u.voice = v;
       // Phones may list a voice whose data was never downloaded: then nothing plays and often no error.
       // No sound within 2.5 s (or a voice error) -> explain how to install the voice.
-      let started = false;
-      const t0 = Date.now();
-      u.onstart = () => { started = true; Mascot.talk(who, talkMs(text) + 1500); };
+      // Only phones get this check: on computers a listed voice plays, it can just start late (online voices).
+      let started = false, failed = false;
+      const t0 = Date.now(), watch = (IS_ANDROID || IS_IOS) && !/^en/i.test(lang);
+      u.onstart = () => { started = true; Mascot.talk(who, talkMs(text) + 1500); clearVoiceNote(lang); };
       u.onend = () => {
         Mascot.talk(who, 0);
-        if (Date.now() - t0 < 120 && !/^en/i.test(lang)) noVoiceNote(lang);   // "finished" instantly = silent
+        if (watch && !started && Date.now() - t0 < 120) noVoiceNote(lang);   // "finished" instantly without starting = silent
       };
-      let failed = false;
       u.onerror = e => {
         failed = true;
         Mascot.talk(who, 0);
-        if (!["interrupted", "canceled", "not-allowed"].includes(e.error)) noVoiceNote(lang);
+        if (watch && ["language-unavailable", "voice-unavailable", "synthesis-unavailable", "synthesis-failed"].includes(e.error)) noVoiceNote(lang);
       };
       // (blocked autoplay before the first tap reports "not-allowed" and is not a missing voice)
-      setTimeout(() => { if (!started && !failed && u === lastUtter && !/^en/i.test(lang)) noVoiceNote(lang); }, 2500);
+      if (watch) setTimeout(() => { if (!started && !failed && u === lastUtter) noVoiceNote(lang); }, 4000);
       lastUtter = u;
       Mascot.talk(who, talkMs(text) + 400);
       speechSynthesis.speak(u);
