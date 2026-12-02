@@ -306,6 +306,31 @@
 
   if (location.hostname === "localhost") window.mochiDebug = { fireStreak }; // local testing only
 
+  // After an answer: the Next button counts down and moves on by itself.
+  // Tapping the answer card (to listen or read longer) stops the countdown.
+  const AUTO_NEXT_SECONDS = 3;
+  function autoNext(btn, label) {
+    let left = AUTO_NEXT_SECONDS, stopped = false;
+    const paint = () => { btn.innerHTML = stopped ? `${label} <kbd>Enter</kbd>` : `${label} <span class="nx-count">${left}</span> <kbd>Enter</kbd>`; };
+    btn.classList.add("auto-next"); btn.style.setProperty("--nx-time", AUTO_NEXT_SECONDS + "s");
+    paint();
+    const iv = setInterval(() => {
+      if (stopped || !btn.isConnected) return clearInterval(iv);
+      left--;
+      if (left <= 0) { clearInterval(iv); btn.click(); return; }
+      paint(); bump(btn.querySelector(".nx-count"), "tick");
+    }, 1000);
+    onLeave(() => clearInterval(iv));
+    const stop = () => {
+      if (stopped) return;
+      stopped = true; clearInterval(iv);
+      btn.classList.remove("auto-next"); btn.classList.add("auto-stopped"); paint();
+    };
+    const fb = btn.parentElement && btn.parentElement.querySelector(".feedback");
+    if (fb) fb.addEventListener("click", stop);
+    return stop;
+  }
+
   // coloured flash at the screen edges: "good" or "bad"
   function edgeFlash(kind) {
     if (calm()) return;
@@ -1112,6 +1137,7 @@
       const nx = $("nx");
       setTimeout(() => nx.focus(), 50);
       nx.onclick = () => { run.i++; run.i < n ? go(renderTestQ, run) : go(renderTestResult, run); };
+      autoNext(nx, run.i === n - 1 ? "ดูผล" : "ถัดไป");
     }, timed);
     if (run.i === n - 1 && n > 1 && !q.retry) banner("ข้อสุดท้าย! 💪", "last", 1100);
   }
@@ -1223,6 +1249,7 @@
       $("fb").innerHTML = `<div class="feedback ${ok ? "good" : "bad"}">${ok ? "ถูกต้อง!" : info.timeout ? "⏰ หมดเวลา" : "ยังไม่ถูก"} · <b>${disp(q.word)}</b> = ${esc(q.word.m)}</div><div style="height:12px"></div><button class="btn" id="nx">ถัดไป <kbd>Enter</kbd></button>`;
       const nx = $("nx"); setTimeout(() => nx.focus(), 50);
       nx.onclick = () => { run.i++; run.i < n ? go(renderReviewQ, run) : go(renderReviewResult, run); };
+      autoNext(nx, "ถัดไป");
     }, { seconds: secondsFor(q, 0.5) });
   }
   function renderReviewResult(run) {

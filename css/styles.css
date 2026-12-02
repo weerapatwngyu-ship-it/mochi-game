@@ -586,6 +586,14 @@ body.quake { animation: quake .5s ease-in-out 2; }
 }
 html.calm .fx-fire { animation: firefade 1.6s forwards !important; }
 
+/* auto-next countdown on the Next button: a bar drains across it, number ticks down */
+.btn.auto-next { position: relative; overflow: hidden; }
+.btn.auto-next::after { content: ""; position: absolute; left: 0; bottom: 0; height: 5px; width: 100%; background: rgba(255,255,255,.75); transform-origin: left; animation: nxdrain var(--nx-time, 3s) linear forwards; }
+@keyframes nxdrain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.nx-count { display: inline-grid; place-items: center; min-width: 26px; height: 26px; margin-left: 4px; border-radius: 50%; background: rgba(255,255,255,.3); font-weight: 900; }
+.nx-count.tick { animation: wordpop .4s cubic-bezier(.3,1.8,.5,1); }
+.feedback { cursor: pointer; }
+
 /* talking mascot: mouth flaps, little bounce; speech bubbles type out with a blinking caret */
 .mascot .mouth-talk { display: none; }
 .mascot .m-tongue { fill: #ff8fa3; }
