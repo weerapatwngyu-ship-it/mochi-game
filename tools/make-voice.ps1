@@ -33,7 +33,10 @@ function AwaitAction($op) {
 $root = Split-Path -Parent $PSScriptRoot
 $culture = @{ zh = "zh-CN"; ja = "ja-JP"; test = "en-US" }[$Lang]
 $synth = New-Object Windows.Media.SpeechSynthesis.SpeechSynthesizer
-$voice = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | Where-Object { $_.Language -eq $culture } | Select-Object -First 1
+$voices = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | Where-Object { $_.Language -eq $culture }
+# clearest standard voices first (female, standard accent); otherwise whatever is installed
+$voice = ($voices | Where-Object { $_.DisplayName -match "Haruka|Huihui|Xiaoxiao" } | Select-Object -First 1)
+if (-not $voice) { $voice = $voices | Select-Object -First 1 }
 if (-not $voice) { Write-Error "No Windows voice for $culture. Add it in Settings -> Time & Language -> Speech -> Add voices."; exit 1 }
 $synth.Voice = $voice
 $synth.Options.SpeakingRate = 0.9

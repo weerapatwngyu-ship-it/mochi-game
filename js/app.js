@@ -99,8 +99,13 @@
   // Recorded audio for Chinese / Japanese (audio/zh/<name>.m4a, audio/ja/<name>.m4a, made by tools/make-voice.ps1),
   // so players hear these words without installing voices on their phone. Same file-name rule as the tool.
   const audioName = s => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  // languages whose recordings are in audio/ (add "zh" once audio/zh is recorded)
+  const AUDIO_LANGS = ["ja"];
   const AUDIO = { zh: {}, ja: {} };
-  ALL.forEach(w => { if (w.zh) AUDIO.zh[w.zh] = audioName(w.w); if (w.ja) AUDIO.ja[w.ja] = audioName(w.w); });
+  ALL.forEach(w => {
+    if (w.zh && AUDIO_LANGS.includes("zh")) AUDIO.zh[w.zh] = audioName(w.w);
+    if (w.ja && AUDIO_LANGS.includes("ja")) AUDIO.ja[w.ja] = audioName(w.w);
+  });
   const LANGS = {
     "en-US": { name: "อังกฤษ (อเมริกัน)", short: "อังกฤษ", cc: "US", tts: "en-US", form: w => w.us || w.w },
     "en-GB": { name: "อังกฤษ (บริติช)", short: "อังกฤษ", cc: "UK", tts: "en-GB", form: w => w.uk || w.w },
