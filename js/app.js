@@ -193,18 +193,56 @@
   // The mascot that speaks: one marked data-talker, else the player's mascot on screen
   const talker = () => app.querySelector("[data-talker] .mascot") || app.querySelector(".mascot-wrap.variant-player .mascot");
 
+  // Voices load a moment after the page opens (Chinese/Japanese are often online-only voices),
+  // so keep the list fresh and wait for it before the first word is spoken.
+  const hasTTS = "speechSynthesis" in window;
+  let VOICES = [];
+  const loadVoices = () => { if (hasTTS) VOICES = speechSynthesis.getVoices(); return VOICES.length > 0; };
+  const voicesReady = new Promise(res => {
+    if (!hasTTS || loadVoices()) return res();
+    speechSynthesis.addEventListener("voiceschanged", () => { if (loadVoices()) res(); });
+    setTimeout(() => { loadVoices(); res(); }, 2500);
+  });
+  if (hasTTS) speechSynthesis.addEventListener("voiceschanged", loadVoices);
+  const LANG_NAMES = { zh: "จีนกลาง", ja: "ญี่ปุ่น", en: "อังกฤษ", th: "ไทย" };
+  function voiceFor(lang) {
+    const want = lang.toLowerCase(), base = want.split("-")[0];
+    const vl = v => v.lang.replace("_", "-").toLowerCase();
+    const exact = VOICES.filter(v => vl(v) === want);
+    // same language, but never Cantonese / Taiwanese voices for Mandarin (zh-CN) if a mainland one exists
+    const family = VOICES.filter(v => vl(v).split("-")[0] === base).sort((a, b) => (/hk|yue/.test(vl(a)) ? 1 : 0) - (/hk|yue/.test(vl(b)) ? 1 : 0));
+    return exact[0] || family[0] || null;
+  }
+  const warnedNoVoice = new Set();
+  function noVoiceNote(lang) {
+    const base = lang.split("-")[0];
+    if (warnedNoVoice.has(base)) return;
+    warnedNoVoice.add(base);
+    const t = document.createElement("div");
+    t.className = "toast";
+    t.innerHTML = `🔇 เครื่องนี้ยังไม่มีเสียงอ่านภาษา${LANG_NAMES[base] || lang}<br><small>เปิดเกมใน Chrome ตอนต่อเน็ต หรือเพิ่มเสียงในการตั้งค่าเครื่อง (ภาษาและเสียงพูด)</small>`;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 5000);
+  }
+
   function speak(text, lang) {
     if (!text) return;
     const who = talker();
-    Mascot.talk(who, talkMs(text) + 400);
-    if (!("speechSynthesis" in window)) return;
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = lang || LANG().tts; u.rate = 0.9;
-    const v = speechSynthesis.getVoices().find(v => v.lang.replace("_", "-").toLowerCase().startsWith(u.lang.toLowerCase()));
-    if (v) u.voice = v;
-    u.onend = () => Mascot.talk(who, 0);
-    speechSynthesis.speak(u);
+    lang = lang || LANG().tts;
+    if (!hasTTS) { Mascot.talk(who, talkMs(text) + 400); return; }
+    voicesReady.then(() => {
+      const v = voiceFor(lang);
+      // with no voice for this language the device would read it in English, so stay quiet instead
+      if (!v && VOICES.length) { Mascot.talk(who, talkMs(text) + 400); return noVoiceNote(lang); }
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = v ? v.lang : lang; u.rate = /^(zh|ja)/i.test(lang) ? 0.85 : 0.9;
+      if (v) u.voice = v;
+      u.onstart = () => Mascot.talk(who, talkMs(text) + 1500);
+      u.onend = u.onerror = () => Mascot.talk(who, 0);
+      Mascot.talk(who, talkMs(text) + 400);
+      speechSynthesis.speak(u);
+    });
   }
 
   // Speech bubble that types itself out while the mascot's mouth moves
