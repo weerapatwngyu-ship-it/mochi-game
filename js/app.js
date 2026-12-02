@@ -282,6 +282,30 @@
     document.body.appendChild(box);
     setTimeout(() => box.remove(), 1000);
   }
+  // Streak fire: big flames across the whole screen. x3 = fire, x5 = bigger, x10+ = inferno with a screen shake.
+  const FIRE_TIERS = [3, 5, 10];
+  const isFireStep = n => FIRE_TIERS.includes(n) || (n > 10 && n % 5 === 0);
+  function fireStreak(n) {
+    const tier = n >= 10 ? 3 : n >= 5 ? 2 : 1;
+    const label = ["", "ไฟลุก!", "ร้อนแรง!!", "ลุกเป็นไฟ!!!"][tier];
+    const box = document.createElement("div");
+    box.className = `fx-fire t${tier}`;
+    let flames = "";
+    if (!calm()) for (let i = 0; i < 14 * tier; i++) {
+      const size = rand(34, 70) * (0.8 + tier * 0.3);
+      flames += `<i style="left:${rand(-5, 100)}%;font-size:${size}px;animation-delay:${rand(0, 0.5 + tier * 0.15)}s;animation-duration:${rand(0.9, 1.5)}s;--sway:${rand(-40, 40)}px">🔥</i>`;
+    }
+    box.innerHTML = `<div class="fire-glow"></div>${flames}
+      <div class="fire-core"><span class="fire-big">🔥</span><b>x${n}</b><small>${label}</small></div>`;
+    document.body.appendChild(box);
+    if (tier === 3 && !calm()) bump(document.body, "quake");
+    if (navigator.vibrate) navigator.vibrate(tier === 3 ? [40, 30, 40, 30, 80] : tier === 2 ? [40, 30, 60] : 40);
+    const t = setTimeout(() => box.remove(), 1500 + tier * 300);
+    onLeave(() => { clearTimeout(t); box.remove(); });
+  }
+
+  if (location.hostname === "localhost") window.mochiDebug = { fireStreak }; // local testing only
+
   // coloured flash at the screen edges: "good" or "bad"
   function edgeFlash(kind) {
     if (calm()) return;
@@ -1058,7 +1082,8 @@
         burst($("q").querySelector(".choice.correct, #typein") || m, 10);
         if (!q.retry) {
           run.streak = (run.streak || 0) + 1;
-          if (run.streak >= 3) banner(`🔥 ถูก ${run.streak} ข้อติด!`, run.streak >= 5 ? "hot" : "", 1200);
+          if (isFireStep(run.streak)) fireStreak(run.streak);
+          else if (run.streak > 3) banner(`🔥 ถูก ${run.streak} ข้อติด!`, run.streak >= 5 ? "hot" : "", 1100);
         }
       } else {
         edgeFlash("bad");
@@ -1471,6 +1496,7 @@
     if (op === 5 && mp < 5) knock(meEl, 350);
     run.combo = mp === 5 ? run.combo + 1 : 0;
     if (run.combo >= 2) { const c = document.createElement("div"); c.className = "combo"; c.textContent = `🔥 คอมโบ x${run.combo}!`; meEl.appendChild(c); }
+    if (isFireStep(run.combo)) fireStreak(run.combo);
     $("botstat").textContent = theirs ? (theirs.correct ? `ถูก ${theirs.elapsed.toFixed(1)} วิ` : "ผิด") : "ไม่ได้ตอบ";
     const w = byId[Q.t];
     if (w) { record(w.id, !!(mine && mine.correct)); save(); }
@@ -1694,6 +1720,7 @@
       if (bp === 5 && mp < 5) knock(meEl, 350);
       run.combo = mp === 5 ? run.combo + 1 : 0;
       if (run.combo >= 2) { const c = document.createElement("div"); c.className = "combo"; c.textContent = `🔥 คอมโบ x${run.combo}!`; meEl.appendChild(c); }
+      if (isFireStep(run.combo)) fireStreak(run.combo);
       meEl.querySelector(".score").textContent = run.me;
       botEl.querySelector(".score").textContent = run.bot;
       if (mp) bump(meEl.querySelector(".score"));
