@@ -188,14 +188,41 @@
   }
   function onKeys(handler) { document.addEventListener("keydown", handler); onLeave(() => document.removeEventListener("keydown", handler)); }
 
+  // How long a line takes to say (used for the mouth when the device gives no "speech ended" signal)
+  const talkMs = text => clamp([...String(text)].reduce((t, ch) => t + (/[぀-鿿]/.test(ch) ? 230 : /\s/.test(ch) ? 40 : 75), 0), 600, 4500);
+  // The mascot that speaks: one marked data-talker, else the player's mascot on screen
+  const talker = () => app.querySelector("[data-talker] .mascot") || app.querySelector(".mascot-wrap.variant-player .mascot");
+
   function speak(text, lang) {
-    if (!("speechSynthesis" in window) || !text) return;
+    if (!text) return;
+    const who = talker();
+    Mascot.talk(who, talkMs(text) + 400);
+    if (!("speechSynthesis" in window)) return;
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = lang || LANG().tts; u.rate = 0.9;
     const v = speechSynthesis.getVoices().find(v => v.lang.replace("_", "-").toLowerCase().startsWith(u.lang.toLowerCase()));
     if (v) u.voice = v;
+    u.onend = () => Mascot.talk(who, 0);
     speechSynthesis.speak(u);
+  }
+
+  // Speech bubble that types itself out while the mascot's mouth moves
+  const graphemes = s => window.Intl && Intl.Segmenter ? [...new Intl.Segmenter("th", { granularity: "grapheme" }).segment(s)].map(x => x.segment) : Array.from(s);
+  function mascotSay(bubble, text, mascotRoot) {
+    if (!bubble) return;
+    clearInterval(bubble._typing);
+    bump(bubble);
+    if (calm()) { bubble.textContent = text; return; }
+    const parts = graphemes(text);
+    let i = 0;
+    bubble.textContent = "";
+    bubble.classList.add("typing");
+    Mascot.talk(mascotRoot || talker(), parts.length * 38 + 200);
+    bubble._typing = setInterval(() => {
+      if (!bubble.isConnected || i >= parts.length) { clearInterval(bubble._typing); bubble.classList.remove("typing"); return; }
+      bubble.textContent += parts[i++];
+    }, 38);
   }
 
   // ---------- Effects ----------
@@ -839,6 +866,14 @@
     app.querySelectorAll(".wchip").forEach(c => c.onclick = () => { const el = $("world-" + c.dataset.wi); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); });
     app.querySelectorAll(".diff").forEach(b => b.onclick = () => { state.difficulty = +b.dataset.d; save(); go(renderHome); });
     app.querySelectorAll(".lang").forEach(b => b.onclick = () => { switchLang(b.dataset.lang); syncRating(); go(renderHome); });
+    // the home mascot greets you, and chats when tapped
+    const hero = app.querySelector(".hero");
+    if (hero) {
+      const hb = hero.querySelector(".bubble");
+      later(() => mascotSay(hb, msg, hero), 350);
+      const chat = ["วันนี้เรียนกี่คำดี? 📚", "โมจิพร้อมแล้ว! ไปด่านต่อไปกัน", "ทบทวนทุกวัน จำได้นานขึ้นนะ", `ตอนนี้เรียนภาษา${LANG().name}อยู่`, "จิ้มโมจิทำไม~ 😆"];
+      hero.querySelector(".mascot-wrap").onclick = () => { Mascot.setPose(hero, "happy", 1400); mascotSay(hb, pick(chat), hero); };
+    }
     app.querySelectorAll("#motion").forEach(b => b.onclick = () => { state.motion = calm() ? "full" : "low"; save(); applyMotion(); go(renderHome); });
     bindAccountCard();
     const jumpCur = () => { const c = app.querySelector(".node.current"); if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); };
@@ -856,6 +891,7 @@
       <div class="narrow">
       <div class="row"><b>${s.icon} ${esc(s.title)}</b><span class="spacer"></span><button class="back" id="skip" style="font-size:14px">ข้ามไปสอบ →</button></div>
       <div class="row"><div class="progress"><i style="width:${(idx + 1) / n * 100}%"></i></div><span class="muted">${idx + 1}/${n}</span></div>
+      <div class="test-hero lesson-hero"><div class="mini-m" data-talker>${Mascot.svg("idle")}</div><div class="bubble" id="lsay"></div></div>
       <div class="card flash">
         <div class="muted">${ccB(LANG().cc)} กำลังเรียน${LANG().name}</div>
         <button class="speak" id="say" aria-label="ฟังเสียง">🔊</button>
@@ -872,6 +908,10 @@
       <p class="muted center touchhint" style="margin-top:10px">👆 ปัดซ้าย-ขวาเพื่อเลื่อนการ์ด</p>
       </div>`;
     bindBack();
+    const lines = idx === 0 ? [`มาเรียนคำใหม่กัน! ฟังโมจิพูดนะ 🎵`]
+      : idx === n - 1 ? [`คำสุดท้ายแล้ว! จำ "${T(w)}" ไว้นะ`]
+      : [`"${T(w)}" แปลว่า "${w.m}"`, `พูดตามโมจินะ: ${T(w)}`, `คำนี้ใช้บ่อยมาก!`, `ลองแต่งประโยคในใจดูนะ`];
+    later(() => mascotSay($("lsay"), pick(lines)), 250);
     speak(T(w));
     $("say").onclick = () => speak(T(w));
     $("sayex").onclick = () => speak(w.ex, state.lang === "en-GB" ? "en-GB" : "en-US");
@@ -993,12 +1033,13 @@
         <div id="m" class="mini-m">${Mascot.svg("idle")}</div>
         ${boss
           ? `<div class="bossbox"><div class="hpbar"><i id="hp" style="width:${bossHP / need * 100}%"></i></div><span class="boss-ico" id="bossico">${s.icon}</span><span class="muted" id="hptext">HP ${bossHP}</span></div>`
-          : `<div class="bubble" id="say">ตอบถูก ${run.correct} ข้อ</div>`}
+          : `<div class="bubble" id="say"></div>`}
       </div>
       <div id="q">${questionHTML(q, { seconds: secondsFor(q, run.t) })}</div>
       <div id="fb"></div></div>`;
     bindBack();
     const m = $("m");
+    if ($("say")) mascotSay($("say"), q.retry ? "มาแก้ตัวกัน! ✍️" : run.i === 0 ? "ลุยเลย! โมจิเชียร์อยู่นะ 📣" : `ตอบถูก ${run.correct} ข้อแล้ว`, m);
     const timed = { seconds: secondsFor(q, run.t) };
     bindQuestion($("q"), q, (ok, info) => {
       if (q.retry) {
@@ -1026,7 +1067,7 @@
       }
       if (q.retry) {
         const sayEl = $("say");
-        if (sayEl) { sayEl.textContent = ok ? "แก้ตัวสำเร็จ! จำได้แล้วนะ 💪" : "ยังไม่ถูก เดี๋ยวกลับมาถามอีกรอบ"; bump(sayEl); }
+        mascotSay(sayEl, ok ? "แก้ตัวสำเร็จ! จำได้แล้วนะ 💪" : "ยังไม่ถูก เดี๋ยวกลับมาถามอีกรอบ", m);
       } else if (boss) {
         const hp = Math.max(0, need - run.correct);
         $("hp").style.width = hp / need * 100 + "%";
@@ -1035,8 +1076,9 @@
         if (ok && hp === 0 && !run.ko) { run.ko = true; later(() => { banner("💥 K.O.!", "ko", 1500); burst($("bossico"), 14, ["💥", "⭐", "✨"]); }, 300); }
       } else {
         const sayEl = $("say");
-        sayEl.textContent = ok ? `เก่งมาก! ✨ (${run.correct} ถูก)` : "ไม่เป็นไร จำไว้นะ";
-        bump(sayEl);
+        const cheer = ["เก่งมาก! ✨", "ถูกต้อง! 🎉", "สุดยอด!", "แม่นมาก! 🎯", "เยี่ยมไปเลย!"];
+        const comfort = ["ไม่เป็นไร จำไว้นะ", "เกือบแล้ว! สู้ต่อ 💪", "คำนี้จำไว้นะ โมจิเชื่อในตัวคุณ"];
+        mascotSay(sayEl, ok ? `${pick(cheer)} (${run.correct} ถูก)` : pick(comfort), m);
       }
       const w = q.word;
       $("fb").innerHTML = `
@@ -1074,7 +1116,7 @@
       setTimeout(() => confetti(arenaJustOpened ? 140 : 70), 250);
       body = `
         <div class="narrow">
-        <div class="card center result-card win"><div class="hero-rays"><div class="rays"></div>${Mascot.svg("win")}</div>
+        <div class="card center result-card win"><div class="hero-rays"><div class="rays"></div>${Mascot.svg("win")}</div><div class="bubble result-bubble" id="rsay"></div>
           <div class="ribbon">${s.kind === "boss" ? "ชนะบอส! 👑" : "ผ่านด่าน! 🎉"}</div>
           <div class="bigstars">${starsHTML(stars)}</div>
           <div class="big"><span data-count="${run.correct}">${run.correct}</span>/${n}</div>${levelUpHTML(lvBefore)}
@@ -1092,6 +1134,7 @@
       if (nextEndless >= 0) $("nexte").onclick = () => go(startEndless, nextEndless, false);
       if ($("toarena")) $("toarena").onclick = () => go(renderArena);
       animateResult();
+      later(() => mascotSay($("rsay"), stars === 3 ? "เพอร์เฟกต์! โมจิภูมิใจมาก 🥹" : s.kind === "boss" ? "ล้มบอสได้แล้ว! เก่งที่สุด 👑" : pick(["เยี่ยมเลย! ไปต่อกัน 🚀", "ผ่านแล้ว! คำพวกนี้เป็นของคุณแล้ว", "เก่งขึ้นทุกด่านเลยนะ ✨"])), 700);
     } else {
       const costs = diff.costsLife;
       if (costs) loseLife();
@@ -1099,7 +1142,7 @@
       const offerHint = state.fails[s.id] >= RULES.hintAfterFails;
       body = `
         <div class="narrow">
-        <div class="card center result-card lose"><div class="raincloud" aria-hidden="true">🌧️</div>${Mascot.svg("lose")}${costs ? `<div class="bigheart break">💔</div>` : ""}<div class="big"><span data-count="${run.correct}">${run.correct}</span>/${n}</div><h2 class="sag">ยังไม่ผ่าน${costs ? " · เสีย 1 ชีวิต" : ""}</h2>
+        <div class="card center result-card lose"><div class="raincloud" aria-hidden="true">🌧️</div>${Mascot.svg("lose")}<div class="bubble result-bubble" id="rsay"></div>${costs ? `<div class="bigheart break">💔</div>` : ""}<div class="big"><span data-count="${run.correct}">${run.correct}</span>/${n}</div><h2 class="sag">ยังไม่ผ่าน${costs ? " · เสีย 1 ชีวิต" : ""}</h2>
           <p class="muted">ต้องถูก ${run.need} ข้อ · ${costs ? "" : "ระดับง่ายไม่เสียชีวิต · "}ทวนคำที่พลาดก่อนแล้วลองใหม่ (โจทย์จะสุ่มใหม่)</p></div>
         <div class="card"><h3>ทวนคำที่พลาด</h3><ul class="missed">
           ${run.missed.map(w => `<li><button class="speak" style="width:40px;height:40px;font-size:18px" data-say="${esc(T(w))}">🔊</button><div><b>${disp(w)}</b> = ${esc(w.m)}${formsLine(w)}<br><span class="muted">${esc(w.ex)}</span></div></li>`).join("")}
@@ -1117,6 +1160,7 @@
       if ($("retryhint")) $("retryhint").onclick = () => again(true);
       if ($("review")) $("review").onclick = () => go(startReview);
       animateResult();
+      later(() => mascotSay($("rsay"), pick(["ฮือ… ไม่เป็นไรนะ ทวนคำข้างล่างแล้วลองใหม่ 💧", "เกือบแล้ว! อีกนิดเดียวเอง", "ล้มได้ก็ลุกได้ โมจิอยู่ข้าง ๆ นะ"])), 900);
     }
     bindBack();
     $("home").onclick = () => go(renderHome);

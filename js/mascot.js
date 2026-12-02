@@ -40,6 +40,7 @@ window.Mascot = {
       <path class="mouth mouth-sad m-line" d="M53 78 Q60 72 67 78"/>
       <ellipse class="mouth mouth-o m-mouth" cx="60" cy="75" rx="4" ry="5"/>
       <path class="mouth mouth-grit m-line" d="M52 74 L68 74"/>
+      <g class="mouth-talk"><ellipse class="m-mouth" cx="60" cy="76" rx="7" ry="6"/><ellipse class="m-tongue" cx="60" cy="79" rx="4" ry="2.2"/></g>
     </g>
     <g class="m-fx m-stars">
       <path d="M14 30 l3 7 7 1 -5 5 1 7 -6 -4 -6 4 1 -7 -5 -5 7 -1 z"/>
@@ -59,5 +60,14 @@ window.Mascot = {
     el.classList.add("pose-" + pose);
     clearTimeout(el._t);
     if (backToIdleMs) el._t = setTimeout(() => this.setPose(root, "idle"), backToIdleMs);
+  },
+
+  // Mouth flaps open/closed while the mascot is speaking (ms = 0 stops it).
+  talk(root, ms) {
+    const el = root && (root.classList && root.classList.contains("mascot") ? root : root.querySelector(".mascot"));
+    if (!el) return;
+    clearTimeout(el._talk);
+    el.classList.toggle("talking", ms > 0);
+    if (ms > 0) el._talk = setTimeout(() => el.classList.remove("talking"), ms);
   }
 };

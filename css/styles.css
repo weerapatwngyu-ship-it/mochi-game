@@ -556,6 +556,24 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; margin-right: 8px;
 [data-count].landed { animation: scorebump .45s cubic-bezier(.3,1.8,.5,1); }
 .result-card .big [data-count], .score[data-count] { display: inline-block; }
 
+/* talking mascot: mouth flaps, little bounce; speech bubbles type out with a blinking caret */
+.mascot .mouth-talk { display: none; }
+.mascot .m-tongue { fill: #ff8fa3; }
+.mascot.talking .mouth { display: none !important; }
+.mascot.talking .mouth-talk { display: inline; transform-box: fill-box; transform-origin: 50% 30%; animation: m-talk .15s ease-in-out infinite alternate; }
+.mascot.pose-idle.talking .m-bob { animation: m-chat .3s ease-in-out infinite alternate; }
+@keyframes m-talk { from { transform: scaleY(.2) scaleX(1.15); } to { transform: scaleY(1.1); } }
+@keyframes m-chat { to { transform: translateY(-2px) rotate(-2deg) scale(1.02, .98); } }
+.bubble { position: relative; min-height: 1.5em; }
+.test-hero .bubble::before, .hero .bubble::before { content: ""; position: absolute; left: -9px; top: 50%; margin-top: -7px; border: 7px solid transparent; border-right-color: var(--line); border-left: 0; }
+.bubble.typing::after { content: "▍"; color: var(--brand); animation: caret .5s steps(1) infinite; }
+@keyframes caret { 50% { opacity: 0; } }
+.result-bubble { display: inline-block; margin: 2px auto 8px; font-weight: 700; }
+.result-bubble:empty { visibility: hidden; }
+.lesson-hero { margin-bottom: 10px; }
+.lesson-hero .mini-m { width: 64px; }
+.hero .mascot-wrap { cursor: pointer; }
+
 /* ================= Phones & touch ================= */
 html { -webkit-text-size-adjust: 100%; }
 button, a, .node, .choice { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
