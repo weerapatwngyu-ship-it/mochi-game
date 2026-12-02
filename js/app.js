@@ -214,17 +214,29 @@
     return exact[0] || family[0] || null;
   }
   const warnedNoVoice = new Set();
+  const IS_ANDROID = /Android/i.test(navigator.userAgent), IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
   function noVoiceNote(lang) {
     const base = lang.split("-")[0];
     if (warnedNoVoice.has(base)) return;
     warnedNoVoice.add(base);
+    const name = LANG_NAMES[base] || lang;
+    const how = IS_ANDROID
+      ? `<ol><li>เปิด <b>การตั้งค่า</b> ของมือถือ ค้นหาคำว่า <b>"อ่านออกเสียง"</b> หรือ <b>"Text-to-speech"</b></li>
+           <li>เลือกเครื่องมือที่ต้องการเป็น <b>Google (บริการเสียงพูดของ Google)</b></li>
+           <li>กด ⚙️ ข้างเครื่องมือ → <b>ติดตั้งข้อมูลเสียง</b> → ดาวน์โหลด <b>${name}</b></li>
+           <li>ปิดเกมแล้วเปิดใหม่</li></ol>`
+      : IS_IOS
+      ? `<small>การตั้งค่า → การช่วยการเข้าถึง → เนื้อหาที่พูด → เสียง → เพิ่มเสียงภาษา${name} แล้วเปิดเกมใหม่</small>`
+      : `<small>เปิดเกมใน Chrome ตอนต่อเน็ต หรือเพิ่มเสียงภาษา${name}ใน Windows: Settings → Time & Language → Speech</small>`;
     const t = document.createElement("div");
-    t.className = "toast";
-    t.innerHTML = `🔇 เครื่องนี้ยังไม่มีเสียงอ่านภาษา${LANG_NAMES[base] || lang}<br><small>เปิดเกมใน Chrome ตอนต่อเน็ต หรือเพิ่มเสียงในการตั้งค่าเครื่อง (ภาษาและเสียงพูด)</small>`;
+    t.className = "toast voice-help";
+    t.innerHTML = `<b>🔇 เครื่องนี้ยังไม่มีเสียงอ่านภาษา${name}</b>${how}<button class="btn secondary" type="button">เข้าใจแล้ว</button>`;
+    t.querySelector("button").onclick = () => t.remove();
     document.body.appendChild(t);
-    setTimeout(() => t.remove(), 5000);
+    setTimeout(() => t.remove(), 20000);
   }
 
+  let lastUtter = null;
   function speak(text, lang) {
     if (!text) return;
     const who = talker();
@@ -238,8 +250,24 @@
       const u = new SpeechSynthesisUtterance(text);
       u.lang = v ? v.lang : lang; u.rate = /^(zh|ja)/i.test(lang) ? 0.85 : 0.9;
       if (v) u.voice = v;
-      u.onstart = () => Mascot.talk(who, talkMs(text) + 1500);
-      u.onend = u.onerror = () => Mascot.talk(who, 0);
+      // Phones may list a voice whose data was never downloaded: then nothing plays and often no error.
+      // No sound within 2.5 s (or a voice error) -> explain how to install the voice.
+      let started = false;
+      const t0 = Date.now();
+      u.onstart = () => { started = true; Mascot.talk(who, talkMs(text) + 1500); };
+      u.onend = () => {
+        Mascot.talk(who, 0);
+        if (Date.now() - t0 < 120 && !/^en/i.test(lang)) noVoiceNote(lang);   // "finished" instantly = silent
+      };
+      let failed = false;
+      u.onerror = e => {
+        failed = true;
+        Mascot.talk(who, 0);
+        if (!["interrupted", "canceled", "not-allowed"].includes(e.error)) noVoiceNote(lang);
+      };
+      // (blocked autoplay before the first tap reports "not-allowed" and is not a missing voice)
+      setTimeout(() => { if (!started && !failed && u === lastUtter && !/^en/i.test(lang)) noVoiceNote(lang); }, 2500);
+      lastUtter = u;
       Mascot.talk(who, talkMs(text) + 400);
       speechSynthesis.speak(u);
     });
