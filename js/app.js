@@ -100,7 +100,7 @@
   // so players hear these words without installing voices on their phone. Same file-name rule as the tool.
   const audioName = s => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   // languages whose recordings are in audio/ (add "zh" once audio/zh is recorded)
-  const AUDIO_LANGS = ["ja"];
+  const AUDIO_LANGS = ["ja", "zh"];
   const AUDIO = { zh: {}, ja: {} };
   ALL.forEach(w => {
     if (w.zh && AUDIO_LANGS.includes("zh")) AUDIO.zh[w.zh] = audioName(w.w);
