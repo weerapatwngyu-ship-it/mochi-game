@@ -59,10 +59,13 @@
   const SENT = window.SENTENCES || {}, SENTENCE_FROM_WORLD = 2;
   WORLDS.forEach((wd, wi) => {
     const worldWords = [];
-    wd.stages.forEach(s => {
+    wd.stages.forEach((s, k) => {
       const si = STAGES.length;
       const words = s.words.map(w => { const o = { ...w, id: s.id + ":" + w.w, si, wi }; ALL.push(o); worldWords.push(o); return o; });
       STAGES.push({ id: s.id, title: s.title, icon: s.icon, wi, kind: "lesson", words });
+      // a mini-game break after every 3rd lesson (optional: it never blocks the stages after it)
+      if ((k + 1) % 3 === 0 && k < wd.stages.length - 1)
+        STAGES.push({ id: `${wd.id}-mg${(k + 1) / 3}`, title: "ฝนคำศัพท์", icon: "🌧️", wi, kind: "minigame", words: worldWords.slice() });
     });
     // from world 3 on: a sentence-building stage just before the boss (packs/sentences.js)
     const sentWords = wi >= SENTENCE_FROM_WORLD ? worldWords.filter(w => SENT[w.w] && w.ex) : [];
@@ -673,7 +676,16 @@
     } catch (e) { console.warn("owner check failed", e); }
     if (yes !== unlockAll) { unlockAll = yes; if (screen === "home") go(renderHome); }
   }
-  const unlocked = i => unlockAll || i === 0 || !!state.passed[STAGES[i - 1].id];
+  // a stage opens when the stage before it is passed; mini-games are optional, so the gate looks past them
+  const unlocked = i => {
+    if (unlockAll || i === 0) return true;
+    let j = i - 1;
+    while (j > 0 && STAGES[j].kind === "minigame") j--;
+    return STAGES[j].kind === "minigame" || !!state.passed[STAGES[j].id];
+  };
+  // optional stages the player has already gone past
+  const skippedOptional = (s, i) => (s.kind === "sentence" && state.passed[WORLDS[s.wi].id + "-boss"])
+    || (s.kind === "minigame" && STAGES[i + 1] && state.passed[STAGES[i + 1].id]);
   const arenaOpen = () => unlockAll || !!state.passed[CASUAL_BOSS];
   const rankedOpen = () => unlockAll || !!state.passed[RANKED_BOSS];
   const worldProgress = wi => { const st = STAGES.filter(s => s.wi === wi); return [st.filter(s => state.passed[s.id]).length, st.length]; };
@@ -746,6 +758,55 @@
     }
     return q;
   }
+  // ---------- Extra question types, mixed in so tests don't feel the same every time ----------
+  // cloze: pick the missing word in the example sentence · scramble: spell the word from shuffled letters
+  // tf: is this meaning right? · match: pair 4 words with their meanings
+  const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  function buildClozeQ(w, hint, p) {
+    const form = T(w);
+    let sent;
+    if (isZh() || isJa()) { if (!hasSent(w)) return null; sent = sentText(w); if (!sent.includes(form)) return null; sent = sent.replace(form, "＿＿＿"); }
+    else { const re = new RegExp(`\\b${reEsc(form)}\\b`, "i"); if (!w.ex || !re.test(w.ex)) return null; sent = w.ex.replace(re, "_____"); }
+    return Object.assign(buildQ(w, "reverse", hint, 0, p), { type: "cloze", cloze: sent });
+  }
+  function buildScrambleQ(w, hint, p) {
+    let chars;
+    if (isZh()) chars = [...w.zh || ""];
+    else if (isJa()) chars = [...(w.kana || w.ja || "")];
+    else chars = /^[a-z]{3,10}$/i.test(T(w)) ? [...T(w).toLowerCase()] : [];
+    if (chars.length < (isZh() ? 2 : 3) || chars.length > 10) return null;
+    const tiles = chars.map(t => ({ t, r: "" }));
+    let pool = shuffle(tiles);
+    for (let k = 0; k < 6 && pool.map(x => x.t).join("") === chars.join(""); k++) pool = shuffle(tiles);
+    if (pool.map(x => x.t).join("") === chars.join("")) return null;   // e.g. "aaa": nothing to unscramble
+    return { word: w, type: "build", scramble: true, hint, tiles, pool, answer: chars.join(" "), given: hint ? 1 : 0, showPy: false };
+  }
+  function buildTfQ(w, p) {
+    const truth = Math.random() < 0.5;
+    const other = pickDistractors(w, x => x.m, true)[0];
+    const yes = "ถูก ✔", no = "ผิด ✘";
+    return { word: w, type: "tf", shown: truth || !other ? w.m : other.m, choices: [yes, no], answer: truth || !other ? yes : no, removed: [], showPy: !p || p.t < 0.5 };
+  }
+  function buildMatchQ(w, p) {
+    const others = pickDistractors(w, x => x.m, true);
+    if (others.length < 3) return null;
+    const pairs = shuffle([w, ...others]);
+    return { word: w, type: "match", pairs, right: shuffle(pairs.map((_, i) => i)), showPy: !p || p.t < 0.5 };
+  }
+  function makeQ(w, type, hint, removeWrong, p) {
+    const q = type === "cloze" ? buildClozeQ(w, hint, p) : type === "scramble" ? buildScrambleQ(w, hint, p)
+      : type === "tf" ? buildTfQ(w, p) : type === "match" ? buildMatchQ(w, p) : null;
+    return q || buildQ(w, type === "match" || type === "tf" ? "meaning" : ["cloze", "scramble"].includes(type) ? "reverse" : type, hint, removeWrong, p);
+  }
+  // swap some of the plain choice questions for the new kinds; one "match" per test of 5+ questions
+  function mixTypes(types, hint) {
+    if (hint) return types;
+    const out = types.map(t => (t === "meaning" || t === "reverse") && Math.random() < 0.45 ? pick(["cloze", "cloze", "scramble", "tf"]) : t);
+    const plain = out.map((t, i) => t !== "type" ? i : -1).filter(i => i >= 0);
+    if (out.length >= 5 && plain.length) out[pick(plain)] = "match";
+    return out;
+  }
+
   // difficulty ramps: recognise -> listen -> recall (typing last)
   // Question mix from the curve; typing (real recall) always comes last so each test ramps up inside too.
   function typesFor(n, p) {
@@ -780,7 +841,7 @@
   // Countdown length per question: typing gets longer than choosing; easier stages get more time.
   function secondsFor(q, t = 0.5) {
     if (q.type === "build") return Math.round((14 + 4 * q.tiles.length) * (1.3 - 0.5 * clamp(t, 0, 1)));
-    const base = q.type === "type" ? 25 : q.type === "listen" ? 18 : 15;
+    const base = q.type === "type" ? 25 : q.type === "listen" || q.type === "cloze" ? 18 : q.type === "match" ? 30 : q.type === "tf" ? 8 : 15;
     return Math.round(base * (1.3 - 0.5 * clamp(t, 0, 1)));
   }
 
@@ -792,12 +853,22 @@
     if (q.type === "reverse") head = `<div class="prompt">${langTag} เลือกคำภาษา${L.short}ของ</div><div class="qword">${esc(w.m)}</div>`;
     if (q.type === "listen") head = `<div class="prompt">${langTag} ฟังแล้วเลือกคำที่ได้ยิน</div><div class="row" style="margin:8px 0 16px"><button class="speak" style="width:72px;height:72px;font-size:32px" data-say="${esc(T(w))}" aria-label="ฟังอีกครั้ง">🔊</button><span class="muted">กดเพื่อฟังอีกครั้ง</span></div>`;
     if (q.type === "type") head = `<div class="prompt">${langTag} พิมพ์คำภาษา${L.short}ของ</div><div class="qword">${esc(w.m)}</div>`;
-    if (q.type === "build") head = `<div class="prompt">${langTag} ✍️ เรียงคำเป็นประโยคภาษา${L.short}</div><div class="qword qsent">${esc(w.exm)}</div>`;
+    if (q.type === "build") head = q.scramble
+      ? `<div class="prompt">${langTag} 🔤 เรียงตัวอักษรเป็นคำภาษา${L.short}ของ</div><div class="qword">${esc(w.m)}</div>`
+      : `<div class="prompt">${langTag} ✍️ เรียงคำเป็นประโยคภาษา${L.short}</div><div class="qword qsent">${esc(w.exm)}</div>`;
+    if (q.type === "cloze") head = `<div class="prompt">${langTag} 🧩 เติมคำที่หายไป</div><div class="qword qsent">${esc(q.cloze)}</div><p class="muted cloze-th">${esc(w.exm)}</p>`;
+    if (q.type === "tf") head = `<div class="prompt">${langTag} ⚡ ถูกหรือผิด?</div><div class="row tf-row"><div class="qword">${disp(w, q.showPy)}</div><button class="speak" data-say="${esc(T(w))}" aria-label="ฟังเสียง">🔊</button></div><div class="tf-eq">= ${esc(q.shown)}</div>`;
+    if (q.type === "match") head = `<div class="prompt">${langTag} 🔗 จับคู่คำกับความหมาย</div>`;
     const tags = (trap ? `<div class="trap">⚠️ กับดัก: คำที่เคยพลาด</div> ` : "") + (q.hint ? `<div class="hint">💡 โหมดใบ้</div>` : "");
     let body;
-    if (q.type === "build") {
+    if (q.type === "match") {
+      body = `<div class="match-grid">
+        <div class="mcol">${q.pairs.map((x, i) => `<button class="mbtn ml" data-l="${i}"><span>${esc(T(x))}</span>${q.showPy && reading(x) ? `<small class="py">${esc(reading(x))}</small>` : ""}</button>`).join("")}</div>
+        <div class="mcol">${q.right.map(i => `<button class="mbtn mr" data-r="${i}">${esc(q.pairs[i].m)}</button>`).join("")}</div>
+      </div><p class="muted center" id="mnote">แตะคำทางซ้าย แล้วแตะความหมายทางขวา</p>`;
+    } else if (q.type === "build") {
       const tileHTML = (x, i) => `<button class="tile" data-i="${i}"><span>${esc(x.t)}</span>${q.showPy && x.r ? `<small class="py">${esc(x.r)}</small>` : ""}</button>`;
-      body = `<div class="build-line" id="bline" aria-label="ประโยคของคุณ"><span class="bl-ph">แตะคำด้านล่างตามลำดับ</span></div>
+      body = `<div class="build-line ${q.scramble ? "spell" : ""}" id="bline" aria-label="คำตอบของคุณ"><span class="bl-ph">แตะ${q.scramble ? "ตัวอักษร" : "คำ"}ด้านล่างตามลำดับ</span></div>
         <div class="tiles" id="bpool">${q.pool.map(tileHTML).join("")}</div>
         <button class="btn confirm" id="confirm" disabled>เรียงคำให้ครบก่อน</button>`;
     } else if (q.type === "type") {
@@ -829,26 +900,55 @@
       if (navigator.vibrate) navigator.vibrate(correct ? 25 : [60, 40, 60]); // phones: short buzz = right, double buzz = wrong
       correct ? SFX.correct() : info.timeout ? SFX.timeout() : SFX.wrong();
       // hear the whole sentence, once the effects (chime, streak fire) are over: on phones speech cuts them off
-      if (q.type === "build" && !isZh() && !isJa()) setTimeout(function sayEx() {
+      if (q.type === "build" && (q.scramble || (!isZh() && !isJa())) || q.type === "match" || q.type === "cloze") setTimeout(function sayEx() {
         if (!root.isConnected) return;
         const wait = SFX.endsIn();
         if (wait > 0.05) return setTimeout(sayEx, wait * 1000 + 50);
-        speak(q.word.ex);
+        speak(q.type === "build" && !q.scramble ? q.word.ex : T(q.word));
       }, 350);
       onAnswer(correct, info);
     };
     let submitNow; // (fromTimeout) => true if an answer was produced
-    if (q.type === "build") {
+    const revealText = q.scramble ? T(q.word) : q.type === "build" ? sentText(q.word) : "";
+    if (q.type === "match") {
+      // tap a word, then its meaning; a wrong pair shakes. Right overall = at most one wrong pair.
+      let sel = -1, mistakes = 0, matched = 0;
+      const note = root.querySelector("#mnote");
+      const lefts = [...root.querySelectorAll(".ml")], rights = [...root.querySelectorAll(".mr")];
+      lefts.forEach(b => b.onclick = () => {
+        if (done || b.classList.contains("done")) return;
+        sel = +b.dataset.l; lefts.forEach(x => x.classList.toggle("sel", x === b));
+        speak(T(q.pairs[sel]));
+      });
+      rights.forEach(b => b.onclick = () => {
+        if (done || b.classList.contains("done")) return;
+        if (sel < 0) return bump(note, "nope");
+        const l = lefts[sel];
+        if (+b.dataset.r === sel) {
+          [l, b].forEach(x => { x.classList.remove("sel"); x.classList.add("done"); });
+          matched++; sel = -1; SFX.tick && SFX.tick();
+          if (matched === q.pairs.length) { note.textContent = mistakes ? `จับคู่ผิด ${mistakes} ครั้ง` : "เยี่ยม! ไม่ผิดเลย"; finish(mistakes <= 1); }
+        } else {
+          mistakes++; [l, b].forEach(x => bump(x, "shake"));
+          note.textContent = `ผิด ${mistakes} ครั้ง${mistakes === 1 ? " (ผิดได้อีก 1 ครั้ง)" : ""}`;
+        }
+      });
+      submitNow = fromTimeout => {
+        if (done || !fromTimeout) return false;
+        q.pairs.forEach((_, i) => { lefts[i].classList.add("done"); rights.find(r => +r.dataset.r === i).classList.add("done"); });
+        finish(false, { timeout: true }); return true;
+      };
+    } else if (q.type === "build") {
       const line = root.querySelector("#bline"), poolEl = root.querySelector("#bpool"), confirmBtn = root.querySelector("#confirm");
       const placed = [];  // indexes into q.pool, in the order tapped
       const need = q.tiles.length;
       const draw = () => {
         line.innerHTML = placed.length ? placed.map((i, k) => `<button class="tile in ${k < q.given ? "fixed" : ""}" data-k="${k}"><span>${esc(q.pool[i].t)}</span>${q.showPy && q.pool[i].r ? `<small class="py">${esc(q.pool[i].r)}</small>` : ""}</button>`).join("")
-          : `<span class="bl-ph">แตะคำด้านล่างตามลำดับ</span>`;
+          : `<span class="bl-ph">แตะ${q.scramble ? "ตัวอักษร" : "คำ"}ด้านล่างตามลำดับ</span>`;
         poolEl.querySelectorAll(".tile").forEach(b => b.classList.toggle("used", placed.includes(+b.dataset.i)));
         const full = placed.length >= need;
         confirmBtn.disabled = !placed.length || done;
-        if (!done) confirmBtn.innerHTML = full ? `ตรวจคำตอบ ✓ <kbd>Enter</kbd>` : `เรียงแล้ว ${placed.length}/${need} คำ`;
+        if (!done) confirmBtn.innerHTML = full ? `ตรวจคำตอบ ✓ <kbd>Enter</kbd>` : `เรียงแล้ว ${placed.length}/${need} ${q.scramble ? "ตัว" : "คำ"}`;
         line.querySelectorAll(".tile.in").forEach(b => b.onclick = () => { const k = +b.dataset.k; if (done || k < q.given) return; placed.splice(k, 1); draw(); });
       };
       const add = i => { if (done || placed.includes(i)) return; placed.push(i); SFX.tick && SFX.tick(); draw(); };
@@ -861,14 +961,14 @@
         if (!placed.length) {
           if (!fromTimeout) return false;
           line.classList.add("wrong"); confirmBtn.disabled = true; confirmBtn.textContent = "⏰ หมดเวลา";
-          root.querySelector("#bpool").insertAdjacentHTML("afterend", `<div class="build-answer">เฉลย: <b>${esc(sentText(q.word))}</b></div>`);
+          root.querySelector("#bpool").insertAdjacentHTML("afterend", `<div class="build-answer">เฉลย: <b>${esc(revealText)}</b></div>`);
           finish(false, { timeout: true }); return true;
         }
         const ok = placed.map(i => q.pool[i].t).join(" ") === q.answer;
         line.classList.add(ok ? "right" : "wrong");
         poolEl.querySelectorAll(".tile").forEach(b => b.disabled = true);
         confirmBtn.disabled = true; confirmBtn.textContent = ok ? "ถูกต้อง ✓" : "ยังไม่ถูก";
-        if (!ok) poolEl.insertAdjacentHTML("afterend", `<div class="build-answer">เฉลย: <b>${esc(sentText(q.word))}</b></div>`);
+        if (!ok) poolEl.insertAdjacentHTML("afterend", `<div class="build-answer">เฉลย: <b>${esc(revealText)}</b></div>`);
         finish(ok, { timeout: !!fromTimeout }); return true;
       };
       confirmBtn.onclick = () => submitNow(false);
@@ -1194,7 +1294,7 @@
     homeTab = tab;
     tickLives();
     // (a sentence stage added to a world whose boss is already beaten stays optional)
-    const current = STAGES.findIndex((s, i) => unlocked(i) && !state.passed[s.id] && !(s.kind === "sentence" && state.passed[WORLDS[s.wi].id + "-boss"]));
+    const current = STAGES.findIndex((s, i) => unlocked(i) && !state.passed[s.id] && !skippedOptional(s, i));
     const canReview = state.lives < RULES.maxLives && learnedWords().length >= 4;
     const [bd, bn] = worldProgress(0);
     const msg = state.lives === 0 ? "ชีวิตหมดแล้ว! ทบทวนคำเพื่อแลกชีวิต หรือรอสักพักนะ"
@@ -1284,7 +1384,7 @@
   // A stage on the map: boss -> boss card, sentence building -> straight into the test, lesson -> word cards first
   function openStage(i) {
     const k = STAGES[i].kind;
-    k === "boss" ? go(renderBossIntro, i) : k === "sentence" ? go(startTest, i, false) : go(renderLesson, i, 0);
+    k === "boss" ? go(renderBossIntro, i) : k === "sentence" ? go(startTest, i, false) : k === "minigame" ? go(startRain, i) : go(renderLesson, i, 0);
   }
 
   // ---------- Lesson (teach) ----------
@@ -1369,13 +1469,13 @@
       qs = shuffle(s.words.filter(hasSent)).slice(0, RULES.sentenceQuestions).map(w => buildSentQ(w, p.t, hint));
     } else if (isTutorial(s) || boss) {
       const words = shuffle(s.words.filter(hasForm)).slice(0, boss ? RULES.bossQuestions : s.words.length);
-      const types = typesFor(words.length, p);
-      qs = words.map((w, i) => buildQ(w, types[i], hint, p.removeWrong, p));
+      const types = mixTypes(typesFor(words.length, p), hint);
+      qs = words.map((w, i) => makeQ(w, types[i], hint, p.removeWrong, p));
     } else {
       // real-life lesson: the new words (recognise -> recall) + review of earlier words, missed ones first
       const fresh_ = shuffle(s.words.filter(hasForm));
-      const newTypes = typesFor(fresh_.length, p);
-      const newQs = fresh_.map((w, i) => buildQ(w, newTypes[i], hint, p.removeWrong, p));
+      const newTypes = mixTypes(typesFor(fresh_.length, p), hint);
+      const newQs = fresh_.map((w, i) => makeQ(w, newTypes[i], hint, p.removeWrong, p));
       const missed = shuffle(state.missed.map(id => byId[id]).filter(w => w && w.si !== si));
       const learned = shuffle(learnedWords().filter(w => w.si !== si && !state.missed.includes(w.id)));
       const reviewWords = [...missed, ...learned].slice(0, RULES.realReview);
@@ -1409,11 +1509,94 @@
     };
     const words = pool.map(w => [rank(w), w]).sort((a, b) => a[0] - b[0]).slice(0, n * 2).map(x => x[1]);
     const chosen = shuffle(words).slice(0, n);
-    const types = typesFor(chosen.length, p);
-    const qs = chosen.map((w, i) => buildQ(w, types[i], hint, p.removeWrong, p));
+    const types = mixTypes(typesFor(chosen.length, p), hint);
+    const qs = chosen.map((w, i) => makeQ(w, types[i], hint, p.removeWrong, p));
     const run = { si: null, stage: s, qs, i: 0, correct: 0, missed: [], hint, need: Math.ceil(qs.length * p.passRate), base: qs.length,
       t: p.t, xpMul: p.xpMul, correction: true, attempts: {}, diffIdx: null, streak: 0 };
     stageIntro(s, run, () => renderTestQ(run));
+  }
+
+  // ---------- Mini-game: word rain ----------
+  // Words fall in lanes; tap the one that means the Thai prompt before it lands. 3 hearts, no real lives lost.
+  function startRain(si) {
+    const s = STAGES[si];
+    let pool = s.words.filter(hasForm);
+    if (pool.length < 6) pool = [...new Set([...pool, ...learnedWords().filter(hasForm), ...ALL.filter(w => w.wi <= s.wi && hasForm(w))])];
+    renderRain({ si, stage: s, pool, wave: 0, score: 0, hearts: 3, need: 10, missed: [] });
+  }
+  function renderRain(run) {
+    screen = "rain";
+    app.innerHTML = `${hud()}
+      <div class="narrow rain-wrap">
+        <div class="row wraprow"><b>🌧️ ฝนคำศัพท์</b><span class="chip" id="rhearts"></span><span class="spacer"></span><span class="chip">✅ <b id="rscore">0</b>/${run.need}</span></div>
+        <div class="card rain-prompt"><span class="muted">แตะคำที่แปลว่า</span><div class="qword" id="rq"></div></div>
+        <div class="rain-field" id="field"></div>
+        <p class="muted center">แตะคำที่ถูกก่อนตกถึงพื้น · แตะผิดหรือปล่อยตก เสีย 1 หัวใจ · ไม่เสียชีวิตจริง</p>
+      </div>`;
+    bindBack();
+    const field = $("field");
+    const drawHud = () => { $("rhearts").textContent = "❤️".repeat(run.hearts) + "🤍".repeat(3 - run.hearts); $("rscore").textContent = run.score; };
+    drawHud();
+    let raf = 0;
+    onLeave(() => cancelAnimationFrame(raf));
+    const nextWave = () => {
+      if (run.score >= run.need || run.hearts <= 0) return later(() => go(renderRainResult, run), 500);
+      run.wave++;
+      const target = pick(run.pool);
+      const lanes = run.wave <= 3 ? 3 : 4;
+      const words = shuffle([target, ...pickDistractors(target, w => w.m, run.wave > 5).slice(0, lanes - 1)]);
+      $("rq").textContent = target.m;
+      field.innerHTML = words.map((w, i) => `<button class="drop" data-i="${i}" style="left:${(i + 0.5) / words.length * 100}%"><kbd>${i + 1}</kbd>${disp(w)}</button>`).join("");
+      const drops = [...field.querySelectorAll(".drop")];
+      const dur = Math.max(3000, 7500 - run.wave * 380);       // each wave falls faster
+      const t0 = performance.now(), H = field.clientHeight - 60;
+      let over = false;
+      const end = (ok, btn) => {
+        if (over) return; over = true; cancelAnimationFrame(raf);
+        drops.forEach((d, i) => { d.disabled = true; if (words[i] === target) d.classList.add("correct"); });
+        record(target.id, ok);
+        if (ok) { run.score++; SFX.correct(); burst(btn, 8); }
+        else { run.hearts--; run.missed.push(target); SFX.wrong(); edgeFlash("bad"); if (btn) btn.classList.add("wrong"); }
+        drawHud();
+        later(nextWave, ok ? 450 : 1200);
+      };
+      drops.forEach((d, i) => d.onclick = () => end(words[i] === target, d));
+      const step = now => {
+        const p = (now - t0) / dur;
+        drops.forEach(d => d.style.transform = `translate(-50%, ${Math.min(1, p) * H}px)`);
+        if (p >= 1) end(false, null); else raf = requestAnimationFrame(step);
+      };
+      raf = requestAnimationFrame(step);
+    };
+    onKeys(e => { if (/^[1-4]$/.test(e.key)) { const d = field.querySelectorAll(".drop")[+e.key - 1]; if (d && !d.disabled) d.click(); } });
+    later(nextWave, 600);
+  }
+  function renderRainResult(run) {
+    screen = "result";
+    const s = run.stage, pass = run.score >= run.need, first = pass && !state.passed[s.id];
+    if (pass) {
+      state.passed[s.id] = true;
+      state.stars[s.id] = Math.max(state.stars[s.id] || 0, run.hearts);
+      state.xp += run.score * 2;
+    }
+    save();
+    const next = run.si + 1 < STAGES.length && unlocked(run.si + 1) ? run.si + 1 : -1;
+    app.innerHTML = `${hud()}
+      <div class="narrow"><div class="card center result-card ${pass ? "win" : ""}">
+        ${Mascot.svg(pass ? "win" : "lose")}
+        <div class="ribbon">${pass ? "ผ่านมินิเกม! 🎉" : "ฝนหยุดก่อน 🌂"}</div>
+        ${pass ? `<div class="bigstars">${starsHTML(run.hearts)}</div>` : ""}
+        <p>ตอบถูก ${run.score} คำ · หัวใจเหลือ ${run.hearts}${pass ? ` · +${run.score * 2} XP` : ""}</p>
+        ${run.missed.length ? `<p class="muted">คำที่พลาด: ${[...new Set(run.missed)].map(w => `${esc(T(w))} = ${esc(w.m)}`).join(" · ")}</p>` : ""}
+      </div>
+      ${pass && next >= 0 ? `<button class="btn" id="rnext">ด่านต่อไป ▶</button>` : ""}
+      <button class="btn ${pass ? "secondary" : ""}" id="ragain">${pass ? "เล่นอีกรอบ" : "ลองอีกครั้ง 🌧️"}</button>
+      <button class="btn secondary" id="rhome">กลับแผนที่</button></div>`;
+    bindBack();
+    if (pass) setTimeout(() => confetti(first ? 90 : 50), 200);
+    if ($("rnext")) $("rnext").onclick = () => openStage(next);
+    $("ragain").onclick = () => go(startRain, run.si);
+    $("rhome").onclick = () => go(renderHome, "map");
   }
 
   // Correction round: a wrong answer comes back at the end of the test as a new question
@@ -1423,7 +1606,7 @@
     const id = q.word.id;
     run.attempts[id] = (run.attempts[id] || 0) + 1;
     if (run.attempts[id] > 3) return;
-    if (q.type === "build") return run.qs.push(Object.assign(buildSentQ(q.word, 0, run.attempts[id] > 1), { retry: true }));
+    if (q.type === "build" && !q.scramble) return run.qs.push(Object.assign(buildSentQ(q.word, 0, run.attempts[id] > 1), { retry: true }));
     const type = q.type === "reverse" ? "meaning" : "reverse";
     run.qs.push(Object.assign(buildQ(q.word, type, false, run.attempts[id] > 1 ? 2 : 1), { retry: true }));
   }
@@ -1495,7 +1678,7 @@
       const w = q.word;
       const verdict = ok ? (q.retry ? "แก้ตัวสำเร็จ!" : "ถูกต้อง!") : info.timeout ? "⏰ หมดเวลา" : "ยังไม่ถูก";
       $("fb").innerHTML = `
-        <div class="feedback ${ok ? "good" : "bad"}">${q.type === "build"
+        <div class="feedback ${ok ? "good" : "bad"}">${q.type === "build" && !q.scramble
           ? `${verdict}<div class="fb-sent"><button class="speak" data-say="${esc(sentText(w))}" aria-label="ฟังประโยค">🔊</button><b>${esc(sentText(w))}</b></div><span style="font-weight:400">${esc(w.exm)}</span><br><span class="muted" style="font-weight:400">คำสำคัญ: ${esc(T(w))}${reading(w) ? ` (${esc(reading(w))})` : ""} = ${esc(w.m)}</span>`
           : `${verdict} · <b>${disp(w)}</b> = ${esc(w.m)}${formsLine(w)}<br><span style="font-weight:400">${esc(w.ex)} — ${esc(w.exm)}</span>`}${!ok && run.correction && (run.attempts[w.id] || 0) <= 3 ? `<br><span class="fb-note">✍️ คำนี้จะกลับมาให้แก้ตัวท้ายด่าน</span>` : ""}</div>
         <div style="height:12px"></div><button class="btn" id="nx">${run.i === n - 1 ? "ดูผล" : "ถัดไป"} <kbd>Enter</kbd></button>`;

@@ -802,3 +802,27 @@ html.calm .tile.in, html.calm .build-line.wrong { animation: none; }
 .welcome .hero { margin-bottom: 14px; }
 .welcome .btn + .btn { margin-top: 8px; }
 .dmode.locked { opacity: .6; filter: grayscale(.6); border-style: dashed; }
+
+/* New question types: fill the blank, true/false, match pairs, spelling */
+.cloze-th { margin: 4px 0 10px; }
+.tf-row { gap: 10px; }
+.tf-eq { font-size: 22px; font-weight: 800; margin: 4px 0 12px; color: var(--brand); }
+.match-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0; }
+.mcol { display: flex; flex-direction: column; gap: 8px; }
+.mbtn { border: 3px solid var(--line); background: var(--card); border-radius: 14px; padding: 10px 8px; font-weight: 700; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; transition: transform .12s, background .2s, border-color .2s; }
+.mbtn.sel { border-color: var(--brand); background: #fff3ee; transform: scale(1.03); }
+.mbtn.done { border-color: #3cc47c; background: #e9fbf1; color: #2c8a59; opacity: .75; pointer-events: none; }
+.mbtn.shake { animation: shake .35s; border-color: #ef5a5a; }
+@keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+.build-line.spell .tile, #bpool .tile { min-width: 44px; }
+
+/* Mini-game: word rain */
+.rain-prompt { text-align: center; margin-bottom: 10px; }
+.rain-prompt .qword { font-size: 24px; }
+.rain-field { position: relative; height: 380px; border-radius: 20px; background: linear-gradient(#dff1ff, #f7fbff); border: 3px solid var(--line); overflow: hidden; margin-bottom: 8px; }
+.rain-field::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: #9fd4a5; }
+.drop { position: absolute; top: 0; transform: translate(-50%, 0); max-width: 30%; padding: 10px 12px; border-radius: 16px; border: 3px solid #8cc4f0; background: #fff; font-weight: 800; font-size: 17px; box-shadow: 0 4px 0 #8cc4f0; display: flex; flex-direction: column; align-items: center; gap: 2px; will-change: transform; }
+.drop kbd { font-size: 10px; opacity: .5; }
+.drop.correct { border-color: #3cc47c; box-shadow: 0 4px 0 #3cc47c; background: #e9fbf1; }
+.drop.wrong { border-color: #ef5a5a; box-shadow: 0 4px 0 #ef5a5a; background: #fdecec; }
+@media (max-width: 560px) { .rain-field { height: 340px; } .drop { font-size: 15px; padding: 8px; max-width: 24%; } }
