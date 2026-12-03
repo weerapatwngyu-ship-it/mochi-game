@@ -1,6 +1,6 @@
 // Service worker: lets the installed app open and play offline.
 // Bump VERSION whenever you change any game file, so phones fetch the new version.
-const VERSION = "mochi-v21";
+const VERSION = "mochi-v22";
 const FILES = [
   "./", "index.html", "manifest.webmanifest",
   "css/styles.css", "js/app.js", "js/mascot.js", "js/config.js", "js/online.js",
@@ -11,7 +11,7 @@ const FILES = [
 ];
 
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", e => {
@@ -22,7 +22,9 @@ self.addEventListener("activate", e => {
 self.addEventListener("fetch", e => {
   if (e.request.method !== "GET" || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    // always ask the server (cheap 304 when unchanged), never a stale browser copy;
+    // a page navigation can't be copied with new options, so it is rebuilt from its URL
+    fetch(e.request.mode === "navigate" ? new Request(e.request.url, { cache: "no-cache" }) : new Request(e.request, { cache: "no-cache" }))
       .then(res => { const copy = res.clone(); caches.open(VERSION).then(c => c.put(e.request, copy)); return res; })
       .catch(() => caches.match(e.request).then(r => r || caches.match("index.html")))
   );
