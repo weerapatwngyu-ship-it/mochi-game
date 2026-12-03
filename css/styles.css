@@ -291,6 +291,58 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; margin-right: 8px;
 .m-ranked { background: linear-gradient(140deg, #7c5cff, #b26bff); }
 .m-local { background: linear-gradient(140deg, #ff7a59, #ffb72b); }
 .m-board { background: linear-gradient(140deg, #1f9bd8, #2bd4b4); }
+.modes.two { grid-template-columns: repeat(2, 1fr); }
+@media (max-width: 640px) { .modes.two { grid-template-columns: 1fr; } }
+
+/* online duel picker: casual / ranked + format */
+.duel-pick h3 { margin: 0 0 10px; }
+.dmodes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.dmode { border: 3px solid var(--line); background: var(--card); border-radius: 18px; padding: 12px; text-align: left; display: flex; flex-direction: column; gap: 2px; transition: transform .12s, border-color .2s; }
+.dmode b { font-size: 18px; } .dmode b small { font-size: 12px; color: var(--muted); font-weight: 700; }
+.dmode > span:last-child { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.dm-ico { font-size: 30px; }
+.dmode.on.dm-casual { border-color: var(--brand); background: #fff4ef; }
+.dmode.on.dm-ranked { border-color: var(--violet); background: #f3efff; }
+.dmode.on { transform: translateY(-2px); }
+.dformats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 6px; }
+@media (max-width: 640px) { .dformats { grid-template-columns: repeat(2, 1fr); } }
+.dformat { border: 2px solid var(--line); background: var(--card); border-radius: 14px; padding: 8px 6px; display: flex; flex-direction: column; align-items: center; gap: 1px; text-align: center; }
+.dformat span { font-size: 20px; } .dformat b { font-size: 15px; } .dformat small { font-size: 11px; color: var(--muted); line-height: 1.3; }
+.dformat.on { border-color: var(--ink); background: #faf8ff; box-shadow: 0 3px 0 var(--ink); }
+
+/* lobby: seats filling in */
+.slots { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 14px 0; }
+.slots.s4 { grid-template-columns: repeat(4, 1fr); }
+.slots.s8 { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 640px) { .slots.s4, .slots.s8 { grid-template-columns: repeat(2, 1fr); } }
+.seat { border: 2px solid var(--line); border-radius: 16px; padding: 8px 6px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 13px; animation: rise .4s both; background: var(--card); }
+.seat .mascot-wrap { width: 64px; }
+.seat.me { border-color: var(--brand); background: #fff4ef; }
+.seat.bot { background: #faf8ff; }
+.seat.empty { border-style: dashed; color: var(--muted); justify-content: center; min-height: 110px; animation: seatpulse 1.6s ease-in-out infinite; }
+.seat-ico { font-size: 26px; }
+@keyframes seatpulse { 50% { opacity: .55; } }
+
+/* team roster + free-for-all board during a match */
+.roster { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px; }
+.roster ul { list-style: none; margin: 0; padding: 0; }
+.roster ul.mine, .roster ul.board:first-child { border-left: 4px solid var(--brand); padding-left: 6px; }
+.roster ul.opp, .roster ul.board:last-child { border-left: 4px solid var(--violet); padding-left: 6px; }
+.rp { display: grid; grid-template-columns: 1fr auto; gap: 0 6px; font-size: 13px; padding: 4px 6px; border-radius: 10px; }
+.rp:nth-child(odd) { background: #faf8ff; }
+.rp.me { background: #fff1e8; font-weight: 800; }
+.rp .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp .rs { text-align: right; }
+.rp .st { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.ffa { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+@media (max-width: 640px) { .ffa { grid-template-columns: repeat(2, 1fr); } }
+.ffa-p { position: relative; text-align: center; border: 2px solid var(--line); border-radius: 16px; padding: 6px 4px; background: var(--card); }
+.ffa-p.me { border-color: var(--brand); background: #fff4ef; }
+.ffa-p .mascot-wrap { width: 70px; margin: 0 auto; }
+.ffa-p .who { font-weight: 800; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ffa-p .score { font-size: 24px; }
+.ffa-p .st { font-size: 12px; }
+.podium li { font-size: 16px; }
 
 /* matchmaking radar */
 .mm { padding: 30px 16px; }

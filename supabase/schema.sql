@@ -2,6 +2,7 @@
 -- Mochi vocabulary game — Supabase schema
 -- Run once in Supabase: Dashboard → SQL Editor → New query → paste → Run.
 -- Safe to run again (drops and recreates the game objects).
+-- Then run migration-002-duel-modes.sql (casual / ranked rooms: 1v1, 2v2, 4v4, 4-player free-for-all).
 --
 -- What lives here:
 --   profiles      player name + country (public, for the leaderboard)

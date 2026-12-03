@@ -135,6 +135,36 @@
       return () => { clearInterval(poll); sb.removeChannel(ch); };
     },
 
+    // ---------- rooms: casual / ranked · 1v1, 2v2, 4v4, 4-player free-for-all (supabase/migration-002) ----------
+    async findRoom(lang, mode, format) { return must(await sb.rpc("find_room", { p_lang: lang, p_mode: mode, p_format: format })); },
+    async tickRoom(id) { return must(await sb.rpc("tick_room", { p_room: id })); },
+    async submitRoom(id, q, choice) { return must(await sb.rpc("submit_room_answer", { p_room: id, p_q: q, p_choice: choice })); },
+    async leaveRoom(id) { const { error } = await sb.rpc("leave_room", { p_room: id }); if (error) console.warn(error); },
+    async roomAnswers(id, q) { return must(await sb.from("room_answers").select("*").eq("room_id", id).eq("q", q)); },
+    async getRoom(id) {
+      const [r, p] = await Promise.all([
+        sb.from("rooms").select("*").eq("id", id).single(),
+        sb.from("room_players").select("*").eq("room_id", id).order("slot")
+      ]);
+      return { room: must(r), players: must(p) };
+    },
+    // Live room + seats: realtime push, plus a poll as a safety net. onChange({room, players}).
+    watchRoom(id, onChange) {
+      let last = "", busy = false;
+      const pull = async () => {
+        if (busy) return; busy = true;
+        try { const s = await Online.getRoom(id); const k = JSON.stringify(s); if (k !== last) { last = k; onChange(s); } }
+        catch (e) { /* offline blip */ } finally { busy = false; }
+      };
+      const ch = sb.channel("room-" + id)
+        .on("postgres_changes", { event: "*", schema: "public", table: "rooms", filter: "id=eq." + id }, pull)
+        .on("postgres_changes", { event: "*", schema: "public", table: "room_players", filter: "room_id=eq." + id }, pull)
+        .subscribe();
+      const poll = setInterval(pull, 1500);
+      pull();
+      return { stop() { clearInterval(poll); sb.removeChannel(ch); }, pull };
+    },
+
     // ---------- leaderboard ----------
     async leaderboard(lang, country) {
       let q = sb.from("ratings").select("rating,wins,losses,user_id,profiles!inner(display_name,country)").eq("lang", lang).order("rating", { ascending: false }).limit(50);

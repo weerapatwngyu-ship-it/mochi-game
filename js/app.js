@@ -1653,11 +1653,32 @@
   }
   const guardArena = () => { if (!arenaOpen()) { go(renderHome); return false; } return true; };
 
+  // Online duel formats. Casual: any rating, middle-difficulty words, no rating change.
+  // Ranked: matched by rating (window widens while waiting), words get harder with rank, rating moves.
+  const FORMATS = {
+    "1v1": { size: 2, name: "1 ต่อ 1", icon: "🧍⚔️🧍", desc: "ดวลตัวต่อตัว" },
+    "2v2": { size: 4, name: "2 ต่อ 2", icon: "👥⚔️👥", desc: "ทีมละ 2 คน รวมคะแนนทีม" },
+    "4v4": { size: 8, name: "4 ต่อ 4", icon: "👨‍👩‍👧‍👦⚔️", desc: "ทีมละ 4 คน รวมคะแนนทีม" },
+    "ffa4": { size: 4, name: "4 คน แย่งที่ 1", icon: "👑", desc: "ตัวใครตัวมัน ชนะได้คนเดียว" }
+  };
+  const MODES = {
+    casual: { name: "ธรรมดา", en: "Casual", icon: "⚔️", desc: "จับคู่กับทุกคน · โจทย์ระดับกลาง · ไม่คิดแต้มแรงค์" },
+    ranked: { name: "แรงค์", en: "Ranked", icon: "🎯", desc: "จับคู่คนแต้มใกล้กัน · ยิ่งแรงค์สูงโจทย์ยิ่งยาก · ได้/เสียแต้ม" }
+  };
+  // same formula as room_difficulty() on the server (supabase/migration-002-duel-modes.sql)
+  const roomDiff = (mode, r) => mode === "casual" ? 0.3 : clamp(0.4 + (r - 1000) / 900, 0.4, 1);
+  const duelPick = () => {
+    const p = state.duelPick || {};
+    return { mode: MODES[p.mode] ? p.mode : "casual", format: FORMATS[p.format] ? p.format : "1v1" };
+  };
+
   function renderArena() {
     if (!guardArena()) return;
     screen = "arena";
+    syncRating();
     const lg = league(state.rating), nx = nextLeague(state.rating);
     const pct = nx ? (state.rating - lg.min) / (nx.min - lg.min) * 100 : 100;
+    const pick = duelPick();
     app.innerHTML = `${hud()}
       <div class="narrow wide">
       <div class="card league-card">
@@ -1667,27 +1688,48 @@
           <div class="progress"><i style="width:${clamp(pct, 0, 100)}%"></i></div>
           <div class="muted">${nx ? `อีก ${nx.min - state.rating} แต้มขึ้นลีก${nx.name} ${nx.icon}` : "ลีกสูงสุดแล้ว!"} · แต้มไม่ตกต่ำกว่า ${lg.floor}</div></div>
       </div>
-      <div class="modes">
-        <button class="mode m-ranked" id="ranked"><span class="mode-ico">🎯</span><b>จับคู่จัดอันดับ</b><span>ดวลความเร็ว 10 ข้อ · ได้/เสียแต้มอันดับ</span></button>
+      <div class="card duel-pick">
+        <h3>🌐 ดวลออนไลน์กับผู้เล่นจริง</h3>
+        <div class="dmodes">${Object.entries(MODES).map(([k, m]) => `<button class="dmode dm-${k} ${pick.mode === k ? "on" : ""}" data-mode="${k}"><span class="dm-ico">${m.icon}</span><b>${m.name} <small>${m.en}</small></b><span>${m.desc}</span></button>`).join("")}</div>
+        <div class="dformats">${Object.entries(FORMATS).map(([k, f]) => `<button class="dformat ${pick.format === k ? "on" : ""}" data-format="${k}"><span>${f.icon}</span><b>${f.name}</b><small>${f.desc}</small></button>`).join("")}</div>
+        <p class="muted" id="pickinfo"></p>
+        <button class="btn violet" id="findroom">ค้นหาคู่แข่ง 🔎</button>
+      </div>
+      <div class="modes two">
         <button class="mode m-local" id="local"><span class="mode-ico">👥</span><b>ดวลกับเพื่อนข้าง ๆ</b><span>2 คน เครื่องเดียว · แข่งกดให้ไวกว่า</span></button>
         <button class="mode m-board" id="board"><span class="mode-ico">🏆</span><b>ตารางอันดับ</b><span>ดูอันดับโลกและประเทศ</span></button>
       </div>
       <div class="card"><b>กติกาดวล</b>
-        <p class="muted">ทั้งสองฝ่ายเห็นโจทย์เดียวกัน ตอบถูกยิ่งไวยิ่งได้มาก (≤2 วิ = 5 ... ≤10 วิ = 1) ตอบผิดได้ 0 แต่คะแนนไม่ลด กดแล้วเปลี่ยนไม่ได้ คะแนนเท่ากันดูเวลารวมในข้อที่ถูก</p></div>
+        <p class="muted">ทุกคนเห็นโจทย์เดียวกัน ตอบถูกยิ่งไวยิ่งได้มาก (≤2 วิ = 5 ... ≤10 วิ = 1) ตอบผิดได้ 0 แต่คะแนนไม่ลด กดยืนยันแล้วเปลี่ยนไม่ได้
+        · แบบทีม: รวมคะแนนทุกคนในทีม · แบบ 4 คน: คะแนนสูงสุดชนะคนเดียว · คะแนนเท่ากันดูเวลารวมในข้อที่ถูก
+        · ถ้าผู้เล่นจริงไม่ครบในเวลารอ ระบบจะเติมบอท (มีป้าย BOT) ให้เล่นได้เลย — แรงค์จะคิดแต้มเฉพาะเมื่อมีผู้เล่นจริงอยู่คนละฝ่าย</p></div>
       </div>`;
     bindBack();
-    $("ranked").onclick = () => go(renderMatchmaking);
+    const info = () => {
+      const p = duelPick(), d = roomDiff(p.mode, state.rating);
+      $("pickinfo").innerHTML = `${MODES[p.mode].icon} ${MODES[p.mode].name} · ${FORMATS[p.format].name} · ความยากโจทย์ <span class="pips">${pips(d)}</span>`
+        + (online() ? "" : `<br>⚠️ ยังไม่ได้เชื่อมต่อเซิร์ฟเวอร์ ตอนนี้จะได้ดวล 1 ต่อ 1 กับบอทฝึกซ้อมแทน`);
+    };
+    const setPick = (k, v) => { state.duelPick = { ...duelPick(), [k]: v }; save(); app.querySelectorAll(`[data-${k}]`).forEach(b => b.classList.toggle("on", b.dataset[k] === v)); info(); };
+    app.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setPick("mode", b.dataset.mode));
+    app.querySelectorAll("[data-format]").forEach(b => b.onclick = () => setPick("format", b.dataset.format));
+    info();
+    $("findroom").onclick = () => { const p = duelPick(); go(findDuel, p.mode, p.format); };
     $("local").onclick = () => go(renderLocalSetup);
     $("board").onclick = () => go(renderLeaderboard, "world");
   }
 
   // ---------- Matchmaking ----------
-  // Online: real players through Supabase; falls back to a (labelled) practice bot after 20 s.
-  // Offline / not configured: practice bot straight away.
+  // Online: real players through Supabase rooms (bots fill the empty seats after a wait, always labelled).
+  // Offline / not configured: a 1v1 practice bot straight away.
   const online = () => !!(window.Online && Online.enabled && Online.user);
+  function findDuel(mode, format) {
+    if (!guardArena()) return;
+    if (online()) return renderRoomSearch(mode || duelPick().mode, format || duelPick().format);
+    renderMatchmaking();
+  }
   function renderMatchmaking() {
     if (!guardArena()) return;
-    if (online()) return renderOnlineSearch();
     screen = "matchmaking";
     const r = state.rating;
     app.innerHTML = `${hud()}
@@ -1705,116 +1747,184 @@
     later(() => go(renderMatchFound, makeOpponent()), rand(...RULES.searchSeconds) * 1000);
   }
 
-  function renderOnlineSearch() {
+  const seatName = (p, me) => p.user_id === me ? "คุณ" : esc(p.name) + (p.user_id ? "" : ` <span class="botbadge">BOT</span>`);
+  function seatHTML(p, me) {
+    if (!p) return `<div class="seat empty"><span class="seat-ico">⏳</span><span>รอผู้เล่น…</span></div>`;
+    return `<div class="seat ${p.user_id === me ? "me" : ""} ${p.user_id ? "" : "bot"}">${Mascot.svg("idle", p.user_id === me ? "player" : "bot")}
+      <b>${cc(p.flag)} ${seatName(p, me)}</b><span class="mini-rating">${league(p.rating).icon} ${p.rating}</span></div>`;
+  }
+
+  function renderRoomSearch(mode, format) {
     screen = "matchmaking";
-    const r = state.rating;
+    const F = FORMATS[format], M = MODES[mode], me = Online.user.id;
     app.innerHTML = `${hud()}
-      <div class="narrow"><div class="card center mm">
-        <div class="radar"><span class="ring"></span><span class="ring r2"></span><span class="ring r3"></span><span class="sweep"></span><div class="radar-m">${Mascot.svg("idle")}</div></div>
+      <div class="narrow wide"><div class="card center mm lobby">
         <h2>🌐 กำลังหาผู้เล่นจริง…</h2>
-        <p class="muted">${ccB(LANG().cc)} ${LANG().name} · ช่วงแต้ม ${r - 300}–${r + 300} · <span id="mmtime">0:00</span></p>
-        <p class="muted" id="mmnote">ถ้าไม่เจอใครใน 20 วินาที จะจับคู่กับบอทฝึกซ้อมแทน</p>
+        <p class="muted">${M.icon} ${M.name} · ${F.name} · ${ccB(LANG().cc)} ${LANG().name} · <span id="mmtime">0:00</span></p>
+        <div class="slots s${F.size}" id="slots">${Array.from({ length: F.size }, (_, i) => seatHTML(i === 0 ? { user_id: me, name: "คุณ", flag: "TH", rating: state.rating } : null, me)).join("")}</div>
+        <p class="muted" id="mmwin"></p>
+        <p class="muted" id="mmnote">กำลังเชื่อมต่อ…</p>
         <button class="btn secondary" id="cancel">ยกเลิก</button>
       </div></div>`;
     bindBack(renderArena);
     $("cancel").onclick = () => go(renderArena);
     const t0 = Date.now();
-    const iv = setInterval(() => { const e = $("mmtime"); if (e) e.textContent = mmss(Date.now() - t0); }, 250);
-    let match = null, unwatch = null, done = false;
-    const start = m => { if (done) return; done = true; go(startOnlineDuel, m); };
-    onLeave(() => { clearInterval(iv); if (unwatch) unwatch(); if (!done && match) Online.leave(match.id); });
-    Online.findMatch(state.lang).then(m => {
-      match = m;
-      if (m.status === "active") return start(m);
-      unwatch = Online.watchMatch(m.id, nm => { match = nm; if (nm.status === "active") start(nm); });
+    let roomId = null, watch = null, done = false, last = null;
+    const show = s => {
+      last = s;
+      const el = $("slots"); if (!el) return;
+      const bySlot = {}; s.players.forEach(p => bySlot[p.slot] = p);
+      // you first, then everyone else in seat order
+      const seats = [...s.players.filter(p => p.user_id === me), ...Array.from({ length: s.room.size }, (_, i) => bySlot[i]).filter(p => !p || p.user_id !== me)];
+      el.innerHTML = seats.map(p => seatHTML(p, me)).join("");
+      const real = s.players.filter(p => p.user_id).length;
+      const wait = Math.max(0, new Date(s.room.fill_at).getTime() - Online.now());
+      $("mmnote").textContent = s.room.status === "waiting"
+        ? `มีผู้เล่นจริง ${real}/${s.room.size} คน · ถ้าไม่ครบ จะเติมบอทใน ${mmss(wait)}`
+        : "ครบแล้ว! กำลังเริ่ม…";
+    };
+    const tickUI = () => {
+      const e = $("mmtime"); if (e) e.textContent = mmss(Date.now() - t0);
+      const w = $("mmwin");
+      if (w && last) w.textContent = mode === "ranked"
+        ? `จับคู่ช่วงแต้ม ±${Math.min(400, 100 + 10 * Math.floor((Online.now() - new Date(last.room.created_at).getTime()) / 1000))} (กว้างขึ้นเรื่อย ๆ ระหว่างรอ)`
+        : "โหมดธรรมดา: จับคู่ได้ทุกระดับแต้ม";
+      if (last && last.room.status === "waiting") show(last);
+    };
+    const attach = id => {
+      if (watch) watch.stop();
+      roomId = id;
+      watch = Online.watchRoom(id, s => {
+        if (done) return;
+        if (s.room.status === "active") { done = true; return go(startRoomMatch, s); }
+        show(s);
+      });
+    };
+    const iv = setInterval(tickUI, 500);
+    // ticks drive the server: merging lobbies, filling bots after the wait
+    const tk = setInterval(() => {
+      if (!roomId || done) return;
+      Online.tickRoom(roomId).then(r => { if (done || !r) return; if (r.id !== roomId) attach(r.id); else if (r.status === "active") watch.pull(); }).catch(e => console.warn(e));
+    }, 1000);
+    onLeave(() => { clearInterval(iv); clearInterval(tk); if (watch) watch.stop(); if (!done && roomId) Online.leaveRoom(roomId); });
+    Online.findRoom(state.lang, mode, format).then(r => {
+      if (screen !== "matchmaking") { Online.leaveRoom(r.id); return; }
+      attach(r.id);
     }).catch(e => {
       console.warn(e);
-      const n = $("mmnote"); if (n) n.textContent = "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ จับคู่กับบอทฝึกซ้อมแทน";
+      const n = $("mmnote"); if (n) n.textContent = "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ จับคู่ 1 ต่อ 1 กับบอทฝึกซ้อมแทน";
       later(() => { done = true; go(renderMatchFound, makeOpponent(), "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ จึงจับคู่กับบอทฝึกซ้อมแทน"); }, 1500);
     });
-    later(() => {
-      if (done) return;
-      done = true;
-      if (match) Online.leave(match.id);
-      go(renderMatchFound, makeOpponent(), "ยังไม่มีผู้เล่นจริงว่างในช่วงแต้มนี้ จึงจับคู่กับบอทฝึกซ้อมแทน");
-    }, 20000);
   }
 
-  // ---------- Live online duel (server keeps the score and the clock) ----------
-  function startOnlineDuel(m) {
+  // ---------- Live online match (server keeps the score and the clock) ----------
+  const teamScore = (run, team) => run.players.filter(p => p.team === team).reduce((t, p) => t + p.score, 0);
+  function startRoomMatch(s) {
     screen = "duel";
-    const me = Online.user.id, iAmP1 = m.p1 === me;
-    const run = { m, iAmP1, shown: -1, finished: false, combo: 0, oppAnswered: false,
-      opp: { name: "คู่แข่ง", flag: "TH", rating: iAmP1 ? m.p2_rating : m.p1_rating } };
-    app.innerHTML = `
-      <div class="narrow">
-      <header class="hud"><button class="back" id="back" aria-label="ยอมแพ้">✕</button><b id="qnum">เตรียมตัว…</b><span class="spacer"></span><span class="chip">🌐 ผู้เล่นจริง</span></header>
-      <div class="arena">
-        <div class="fighter" id="fme"><div class="who">คุณ</div>${Mascot.svg("idle", "player")}<div class="score" id="sme">0</div><div class="muted" id="mestat"></div></div>
+    const me = Online.user.id, mine = s.players.find(p => p.user_id === me);
+    const run = { room: s.room, players: s.players, me: mine, ffa: s.room.format === "ffa4", solo: s.room.format === "1v1",
+      shown: -1, finished: false, combo: 0, hasBots: s.players.some(p => !p.user_id) };
+    const r = s.room, opps = s.players.filter(p => p.team !== mine.team), mates = s.players.filter(p => p.team === mine.team);
+    const rowHTML = p => `<li class="rp ${p.user_id === me ? "me" : ""}" data-slot="${p.slot}"><span class="nm">${cc(p.flag)} ${seatName(p, me)}</span><b class="rs">${p.score}</b><span class="st">เชื่อมต่อแล้ว</span></li>`;
+    let board;
+    if (run.ffa) {
+      board = `<div class="ffa">${s.players.map(p => `<div class="ffa-p ${p.user_id === me ? "me" : ""}" data-slot="${p.slot}">${Mascot.svg("idle", p.user_id === me ? "player" : "bot")}
+        <div class="who">${cc(p.flag)} ${seatName(p, me)}</div><div class="score">${p.score}</div><div class="muted st">พร้อม</div></div>`).join("")}</div>`;
+    } else {
+      const o = opps[0];
+      board = `<div class="arena">
+        <div class="fighter" id="fme"><div class="who">${run.solo ? "คุณ" : "ทีมคุณ"}</div>${Mascot.svg("idle", "player")}<div class="score" id="sme">0</div><div class="muted" id="mestat"></div></div>
         <div class="vs">VS</div>
-        <div class="fighter" id="fbot"><div class="who" id="oppname">${cc("TH")} คู่แข่ง</div>${Mascot.svg("idle", "bot")}<div class="score" id="sopp">0</div><div class="muted" id="botstat">เชื่อมต่อแล้ว</div></div>
+        <div class="fighter" id="fbot"><div class="who">${run.solo ? `${cc(o.flag)} ${seatName(o, me)} <span class="mini-rating">${league(o.rating).icon} ${o.rating}</span>` : "ทีมคู่แข่ง"}</div>${Mascot.svg("idle", "bot")}<div class="score" id="sopp">0</div><div class="muted" id="botstat">${run.solo ? "เชื่อมต่อแล้ว" : ""}</div></div>
       </div>
+      ${run.solo ? "" : `<div class="roster"><ul class="mine">${mates.map(rowHTML).join("")}</ul><ul class="opp">${opps.map(rowHTML).join("")}</ul></div>`}`;
+    }
+    app.innerHTML = `
+      <div class="narrow ${run.ffa || !run.solo ? "wide" : ""}">
+      <header class="hud"><button class="back" id="back" aria-label="ออกจากแมตช์">✕</button><b id="qnum">เตรียมตัว…</b><span class="spacer"></span>
+        <span class="chip">${MODES[r.mode].icon} ${MODES[r.mode].name} · ${FORMATS[r.format].name}</span><span class="chip pipchip" title="ความยากโจทย์">${pips(r.difficulty || 0.3)}</span></header>
+      ${board}
       <div class="timer"><i id="bar"></i></div>
       <div class="ladder" id="ladder">${RULES.ladder.map(([s, p]) => `<span data-p="${p}">+${p} ≤${s}วิ</span>`).join("")}</div>
-      <div id="q"><div class="card center"><p class="muted">จับคู่กับผู้เล่นจริงได้แล้ว!</p><div class="count" id="count">…</div></div></div></div>`;
-    Online.player(iAmP1 ? m.p2 : m.p1, state.lang).then(o => {
-      run.opp = o;
-      const el = $("oppname"); if (el) el.innerHTML = `${cc(o.flag)} ${esc(o.name)} <span class="mini-rating">${league(o.rating).icon} ${o.rating}</span>`;
-    }).catch(() => {});
-    $("back").onclick = () => { if (confirm("ออกจากดวล? จะนับเป็นแพ้")) Online.leave(m.id); };
-    const unwatch = Online.watchMatch(m.id, nm => onlineUpdate(run, nm));
-    onLeave(() => { unwatch(); cancelAnimationFrame(run.raf); clearInterval(run.tickIv); clearInterval(run.countIv); });
-    onlineUpdate(run, m);
+      <div id="q"><div class="card center"><p class="muted">ครบ ${r.size} คนแล้ว!${run.hasBots ? " (บางที่นั่งเป็นบอท)" : ""}</p><div class="count" id="count">…</div></div></div></div>`;
+    $("back").onclick = () => {
+      if (!confirm(r.mode === "ranked" && r.rated ? "ออกจากแมตช์? จะนับเป็นแพ้และเสียแต้มแรงค์" : "ออกจากแมตช์?")) return;
+      run.finished = true;
+      Online.leaveRoom(r.id).finally(() => go(renderArena));
+    };
+    const watch = Online.watchRoom(r.id, ns => roomUpdate(run, ns));
+    // bots only answer when someone nudges the server, so tick while they're seated
+    run.botIv = run.hasBots ? setInterval(() => { if (!run.finished && run.room.status === "active") Online.tickRoom(r.id).catch(() => {}); }, 900) : null;
+    onLeave(() => { watch.stop(); cancelAnimationFrame(run.raf); clearInterval(run.tickIv); clearInterval(run.countIv); clearInterval(run.botIv); });
+    roomUpdate(run, s);
   }
 
-  function onlineUpdate(run, nm) {
+  // where a player's live status goes on screen
+  function statusEl(run, p) {
+    if (run.ffa) return app.querySelector(`.ffa-p[data-slot="${p.slot}"] .st`);
+    if (run.solo) return $(p.slot === run.me.slot ? "mestat" : "botstat");
+    return app.querySelector(`.rp[data-slot="${p.slot}"] .st`);
+  }
+  function setScore(el, v) { if (el && el.textContent !== String(v)) { el.textContent = v; bump(el); } }
+
+  function roomUpdate(run, s) {
     if (run.finished) return;
-    run.m = nm;
-    if (nm.status === "cancelled") return go(renderArena);
-    const ms = run.iAmP1 ? nm.p1_score : nm.p2_score, os = run.iAmP1 ? nm.p2_score : nm.p1_score;
-    const sme = $("sme"), sop = $("sopp");
-    if (sme && sme.textContent !== String(ms)) { sme.textContent = ms; bump(sme); }
-    if (sop && sop.textContent !== String(os)) { sop.textContent = os; bump(sop); }
-    const oppAns = run.iAmP1 ? nm.p2_ans : nm.p1_ans;
-    if (run.shown >= 0 && oppAns >= run.shown && !run.oppAnswered) { run.oppAnswered = true; const s = $("botstat"); if (s) s.textContent = "ตอบแล้ว!"; }
+    run.room = s.room; run.players = s.players;
+    run.me = s.players.find(p => p.slot === run.me.slot) || run.me;
+    if (s.room.status === "cancelled") return go(renderArena);
+    if (run.ffa) s.players.forEach(p => setScore(app.querySelector(`.ffa-p[data-slot="${p.slot}"] .score`), p.score));
+    else {
+      setScore($("sme"), teamScore(run, run.me.team));
+      setScore($("sopp"), s.players.filter(p => p.team !== run.me.team).reduce((t, p) => t + p.score, 0));
+      if (!run.solo) s.players.forEach(p => setScore(app.querySelector(`.rp[data-slot="${p.slot}"] .rs`), p.score));
+    }
+    if (run.shown >= 0) s.players.forEach(p => {
+      if (p.slot === run.me.slot) return;
+      const el = statusEl(run, p);
+      if (el && p.ans >= run.shown && el.dataset.q !== String(run.shown)) { el.dataset.q = run.shown; el.textContent = p.left_at ? "ออกไปแล้ว" : "ตอบแล้ว!"; }
+    });
+    const nm = s.room;
     if (nm.status === "done") {
       run.finished = true;
-      cancelAnimationFrame(run.raf); clearInterval(run.tickIv);
-      revealOnline(run, run.shown).finally(() => later(() => finishOnline(run), 1800));
+      cancelAnimationFrame(run.raf); clearInterval(run.tickIv); clearInterval(run.botIv);
+      revealRoom(run, run.shown).finally(() => later(() => finishRoom(run), 1800));
       return;
     }
     if (nm.status === "active" && nm.current_q !== run.shown) {
       const prev = run.shown;
-      run.shown = nm.current_q; run.oppAnswered = false;
+      run.shown = nm.current_q;
       cancelAnimationFrame(run.raf); clearInterval(run.tickIv);
-      if (prev >= 0) revealOnline(run, prev);
+      if (prev >= 0) revealRoom(run, prev);
       const at = new Date(nm.q_started_at).getTime();
       if (prev < 0) {   // countdown before the first question
         clearInterval(run.countIv);
         run.countIv = setInterval(() => { const c = $("count"); if (c) c.textContent = Math.max(1, Math.ceil((at - Online.now()) / 1000)); }, 200);
       }
       const qi = nm.current_q;
-      later(() => { clearInterval(run.countIv); if (run.shown === qi && !run.finished) showOnlineQ(run, qi); }, Math.max(0, at - Online.now()));
+      later(() => { clearInterval(run.countIv); if (run.shown === qi && !run.finished) showRoomQ(run, qi); }, Math.max(0, at - Online.now()));
     }
   }
 
-  function showOnlineQ(run, qi) {
-    const Q = run.m.questions[qi];
+  function showRoomQ(run, qi) {
+    const Q = run.room.questions[qi];
     const word = byId[Q.t], opts = Q.c.map(id => byId[id]);
     if (!word || opts.some(o => !o)) { console.warn("unknown word id in match", Q); return; }
     const val = Q.type === "meaning" ? (w => w.m) : T;
-    const q = { word, type: Q.type, answer: val(word), choices: opts.map(val), choiceWords: opts, removed: [], showPy: true, typeHint: false };
-    $("qnum").textContent = `ข้อ ${qi + 1}/${run.m.questions.length}`;
-    if (qi === run.m.questions.length - 1) banner("ข้อสุดท้าย! ⚡", "last", 1000);
-    $("botstat").textContent = "กำลังคิด…"; $("mestat").textContent = "";
+    // harder rooms hide the pinyin / kana reading (server sets py)
+    const q = { word, type: Q.type, answer: val(word), choices: opts.map(val), choiceWords: opts, removed: [], showPy: Q.py !== false, typeHint: false };
+    $("qnum").textContent = `ข้อ ${qi + 1}/${run.room.questions.length}`;
+    if (qi === run.room.questions.length - 1) banner("ข้อสุดท้าย! ⚡", "last", 1000);
+    run.players.forEach(p => { const el = statusEl(run, p); if (el && p.slot !== run.me.slot) { el.textContent = p.left_at ? "ออกไปแล้ว" : "กำลังคิด…"; delete el.dataset.q; } });
+    const mst = statusEl(run, run.me); if (mst) mst.textContent = "";
     const box = $("q");
     box.className = ""; void box.offsetWidth; box.className = "q-in";
-    box.innerHTML = questionHTML(q);
+    box.innerHTML = questionHTML(q); box.dataset.q = qi;
     box.querySelectorAll("[data-say]").forEach(b => b.onclick = () => speak(b.dataset.say));
     if (q.type === "listen" || q.type === "meaning") setTimeout(() => speak(T(word)), 200);
     // select first (can change), then confirm; the server times the moment you confirm
     let answered = false, selected = -1;
     const confirmBtn = box.querySelector("#confirm");
+    const myStat = t => { const el = statusEl(run, run.me); if (el) el.textContent = t; };
     const select = i => {
       if (answered || run.shown !== qi || run.finished) return;
       const b = box.querySelector(`.choice[data-i="${i}"]`); if (!b) return;
@@ -1831,13 +1941,13 @@
       box.querySelectorAll(".choice").forEach(x => x.disabled = true);
       confirmBtn.disabled = true; confirmBtn.textContent = "ส่งคำตอบแล้ว…";
       try {
-        const a = await Online.submit(run.m.id, qi, opts[selected].id);
+        const a = await Online.submitRoom(run.room.id, qi, opts[selected].id);
         b.classList.add(a.correct ? "correct" : "wrong");
         if (a.correct) { burst(b, 8); SFX.correct(); } else { edgeFlash("bad"); SFX.wrong(); }
         confirmBtn.textContent = a.correct ? "ถูกต้อง ✓" : "ยังไม่ถูก";
         if (navigator.vibrate) navigator.vibrate(a.correct ? 25 : [60, 40, 60]);
-        $("mestat").textContent = a.correct ? `ถูก ${a.elapsed.toFixed(1)} วิ` : "ผิด";
-      } catch (e) { $("mestat").textContent = "ส่งไม่ทัน"; confirmBtn.textContent = "ส่งไม่ทัน"; }
+        myStat(a.correct ? `ถูก ${a.elapsed.toFixed(1)} วิ` : "ผิด");
+      } catch (e) { myStat("ส่งไม่ทัน"); confirmBtn.textContent = "ส่งไม่ทัน"; }
     };
     box.querySelectorAll(".choice").forEach(b => b.onclick = () => select(+b.dataset.i));
     confirmBtn.onclick = send;
@@ -1847,7 +1957,7 @@
       else if (e.key === "Enter" && selected >= 0) { e.preventDefault(); send(); }
     });
     // timer on the server's clock; after the deadline, nudge the server so a silent player can't stall the game
-    const start = new Date(run.m.q_started_at).getTime();
+    const start = new Date(run.room.q_started_at).getTime();
     const bar = $("bar"), ladderEls = [...document.querySelectorAll("#ladder span")];
     const tick = () => {
       if (run.shown !== qi || run.finished) return;
@@ -1859,10 +1969,10 @@
       if (!answered && selected >= 0 && el >= RULES.duelSeconds - 0.3) send();
       if (el >= RULES.duelSeconds + 0.6) {
         bar.parentElement.classList.remove("danger");
-        if (!answered) { answered = true; box.querySelectorAll(".choice").forEach(x => x.disabled = true); confirmBtn.disabled = true; confirmBtn.textContent = "⏰ หมดเวลา"; $("mestat").textContent = "หมดเวลา"; }
+        if (!answered) { answered = true; box.querySelectorAll(".choice").forEach(x => x.disabled = true); confirmBtn.disabled = true; confirmBtn.textContent = "⏰ หมดเวลา"; myStat("หมดเวลา"); }
         clearInterval(run.tickIv);
-        run.tickIv = setInterval(() => { if (run.m.current_q === qi && run.m.status === "active") Online.tick(run.m.id); else clearInterval(run.tickIv); }, 1500);
-        Online.tick(run.m.id);
+        run.tickIv = setInterval(() => { if (run.room.current_q === qi && run.room.status === "active") Online.tickRoom(run.room.id).catch(() => {}); else clearInterval(run.tickIv); }, 1500);
+        Online.tickRoom(run.room.id).catch(() => {});
         return;
       }
       run.raf = requestAnimationFrame(tick);
@@ -1870,31 +1980,39 @@
     run.raf = requestAnimationFrame(tick);
   }
 
-  // After a question closes both answers become visible: show hits, combos and the right answer.
-  async function revealOnline(run, qi) {
+  // After a question closes every answer becomes visible: show hits, combos and the right answer.
+  async function revealRoom(run, qi) {
     if (qi < 0) return;
     let rows = [];
-    try { rows = await Online.answers(run.m.id, qi); } catch (e) { return; }
-    const meId = Online.user.id, Q = run.m.questions[qi];
-    const mine = rows.find(a => a.user_id === meId), theirs = rows.find(a => a.user_id !== meId);
-    const mp = mine ? mine.points : 0, op = theirs ? theirs.points : 0;
-    const meEl = $("fme"), opEl = $("fbot");
+    try { rows = await Online.roomAnswers(run.room.id, qi); } catch (e) { return; }
+    const Q = run.room.questions[qi], bySlot = {};
+    rows.forEach(a => bySlot[a.slot] = a);
+    const mine = bySlot[run.me.slot], mp = mine ? mine.points : 0;
+    const label = a => a ? (a.correct ? `ถูก ${a.elapsed.toFixed(1)} วิ (+${a.points})` : a.elapsed >= RULES.duelSeconds ? "หมดเวลา" : "ผิด") : "ไม่ได้ตอบ";
+    run.players.forEach(p => { if (p.slot === run.me.slot) return; const el = statusEl(run, p); if (el) el.textContent = p.left_at ? "ออกไปแล้ว" : label(bySlot[p.slot]); });
+    let meEl;
+    if (run.ffa) {
+      run.players.forEach(p => { const card = app.querySelector(`.ffa-p[data-slot="${p.slot}"]`); const a = bySlot[p.slot]; if (card) showHit(card, a ? a.points : 0, { t: a ? a.elapsed : RULES.duelSeconds }); });
+      meEl = app.querySelector(`.ffa-p[data-slot="${run.me.slot}"]`);
+    } else {
+      meEl = $("fme"); const opEl = $("fbot");
+      if (!meEl) return;
+      const side = mineSide => run.players.filter(p => (p.team === run.me.team) === mineSide).reduce((t, p) => t + (bySlot[p.slot] ? bySlot[p.slot].points : 0), 0);
+      const mySide = run.solo ? mp : side(true), opSide = side(false);
+      showHit(meEl, mySide, { t: mine ? mine.elapsed : RULES.duelSeconds });
+      showHit(opEl, opSide, { t: RULES.duelSeconds });
+      if (run.solo) { if (mp === 5 && opSide < 5) knock(opEl, 350); if (opSide === 5 && mp < 5) knock(meEl, 350); }
+      else if (mySide !== opSide) knock(mySide > opSide ? opEl : meEl, 350);
+    }
     if (!meEl) return;
-    showHit(meEl, mp, { t: mine ? mine.elapsed : RULES.duelSeconds });
-    showHit(opEl, op, { t: theirs ? theirs.elapsed : RULES.duelSeconds });
-    if (mp === 5 && op < 5) knock(opEl, 350);
-    if (op === 5 && mp < 5) knock(meEl, 350);
     run.combo = mp === 5 ? run.combo + 1 : 0;
     if (run.combo >= 2) { const c = document.createElement("div"); c.className = "combo"; c.textContent = `🔥 คอมโบ x${run.combo}!`; meEl.appendChild(c); }
     if (isFireStep(run.combo)) fireStreak(run.combo);
-    $("botstat").textContent = theirs ? (theirs.correct ? `ถูก ${theirs.elapsed.toFixed(1)} วิ` : "ผิด") : "ไม่ได้ตอบ";
     const w = byId[Q.t];
     if (w) { record(w.id, !!(mine && mine.correct)); save(); }
     // mark the right choice on the question still on screen
     const box = $("q");
-    if (box && run.shown === qi) {
-      box.querySelectorAll(".choice").forEach((b, i) => { b.disabled = true; if (Q.c[i] === Q.t) b.classList.add("correct"); });
-    }
+    if (box && box.dataset.q === String(qi)) box.querySelectorAll(".choice").forEach((b, i) => { b.disabled = true; if (Q.c[i] === Q.t) b.classList.add("correct"); });
     if (box && w && !box.querySelector(".feedback")) {
       const f = document.createElement("div");
       f.className = "feedback " + (mine && mine.correct ? "good" : "bad");
@@ -1903,36 +2021,54 @@
     }
   }
 
-  function finishOnline(run) {
+  function finishRoom(run) {
     go(() => {
       screen = "result";
-      const m = run.m, me = Online.user.id;
-      const my = run.iAmP1 ? m.p1_score : m.p2_score, op = run.iAmP1 ? m.p2_score : m.p1_score;
-      const result = m.winner == null ? 0.5 : m.winner === me ? 1 : 0;
-      const before = state.rating, delta = (run.iAmP1 ? m.p1_delta : m.p2_delta) || 0;
+      const r = run.room, meId = Online.user.id, me = run.players.find(p => p.user_id === meId) || run.me;
+      let result;   // 1 win, 0.5 draw, 0 loss
+      if (run.ffa) result = me.place === 1 ? 1 : 0;
+      else result = r.winner_team == null ? 0.5 : r.winner_team === me.team ? 1 : 0;
+      const before = state.rating, delta = r.rated ? (me.delta || 0) : 0;
       state.rating = before + delta;
       const lvBefore = level();
-      state.xp += my;
+      state.xp += me.score;
       state.duels[result === 1 ? "w" : result === 0 ? "l" : "d"]++;
       save(); syncRating();
       if (result === 1) setTimeout(() => confetti(90), 250);
-      const o = run.opp;
-      app.innerHTML = `${hud()}
-        <div class="narrow">
-        <div class="card center">
-          <div class="arena">
-            <div class="fighter ${result === 1 ? "champ" : ""}"><div class="who">คุณ</div>${Mascot.svg(result === 1 ? "win" : result === 0 ? "lose" : "idle", "player")}<div class="score" data-count="${my}">${my}</div></div>
+      const lgBefore = league(before), lgAfter = league(state.rating);
+      const pl = p => `${cc(p.flag)} ${seatName(p, meId)}`;
+      let body, title;
+      if (run.ffa) {
+        const order = run.players.slice().sort((a, b) => (a.place || 9) - (b.place || 9));
+        title = me.place === 1 ? "ที่ 1! ชนะทั้งห้อง 👑" : `ได้ที่ ${me.place}`;
+        body = `<ol class="board podium">${order.map(p => `<li class="${p.user_id === meId ? "me" : ""} ${p.place <= 3 ? "top" + p.place : ""}"><span class="rank">${["🥇", "🥈", "🥉", "4"][p.place - 1] || p.place}</span><span class="nm">${pl(p)}</span><span class="spacer"></span><span class="muted">ถูก ${p.correct}</span><b data-count="${p.score}">${p.score}</b></li>`).join("")}</ol>`;
+      } else {
+        const my = teamScore(run, me.team), op = run.players.filter(p => p.team !== me.team).reduce((t, p) => t + p.score, 0);
+        const o = run.players.find(p => p.team !== me.team);
+        title = result === 1 ? (run.solo ? "ชนะ! 🏆" : "ทีมคุณชนะ! 🏆") : result === 0 ? "แพ้ ไว้แก้มือนะ" : "เสมอ";
+        const list = team => `<ul class="board">${run.players.filter(p => p.team === team).sort((a, b) => b.score - a.score).map(p => `<li class="${p.user_id === meId ? "me" : ""}"><span class="nm">${pl(p)}</span><span class="spacer"></span><span class="muted">ถูก ${p.correct}</span><b>${p.score}</b></li>`).join("")}</ul>`;
+        body = `<div class="arena">
+            <div class="fighter ${result === 1 ? "champ" : ""}"><div class="who">${run.solo ? "คุณ" : "ทีมคุณ"}</div>${Mascot.svg(result === 1 ? "win" : result === 0 ? "lose" : "idle", "player")}<div class="score" data-count="${my}">${my}</div></div>
             <div class="vs">VS</div>
-            <div class="fighter ${result === 0 ? "champ" : ""}"><div class="who">${cc(o.flag)} ${esc(o.name)}</div>${Mascot.svg(result === 0 ? "win" : result === 1 ? "lose" : "idle", "bot")}<div class="score" data-count="${op}">${op}</div></div>
-          </div>
-          <h2 class="stamp ${result === 1 ? "win" : result === 0 ? "lose" : "draw"}">${result === 1 ? "ชนะผู้เล่นจริง! 🏆" : result === 0 ? "แพ้ ไว้แก้มือนะ" : "เสมอ"}</h2>${levelUpHTML(lvBefore)}
-          <p class="rating-change ${delta >= 0 ? "up" : "down"}">แต้มอันดับ ${before} → <b>${state.rating}</b> (${delta >= 0 ? "+" : ""}${delta})</p>
-          <p class="muted">🌐 คะแนนและเวลาตัดสินโดยเซิร์ฟเวอร์ · +${my} XP</p>
+            <div class="fighter ${result === 0 ? "champ" : ""}"><div class="who">${run.solo ? pl(o) : "ทีมคู่แข่ง"}</div>${Mascot.svg(result === 0 ? "win" : result === 1 ? "lose" : "idle", "bot")}<div class="score" data-count="${op}">${op}</div></div>
+          </div>${run.solo ? "" : `<div class="roster">${list(me.team)}${list(1 - me.team)}</div>`}`;
+      }
+      const ratingLine = r.rated
+        ? `<p class="rating-change ${delta >= 0 ? "up" : "down"}">แต้มแรงค์ ${before} → <b>${state.rating}</b> (${delta >= 0 ? "+" : ""}${delta})</p>
+           ${lgAfter !== lgBefore ? `<div class="levelup">${lgAfter.min > lgBefore.min ? "เลื่อนขึ้น" : "ย้ายไป"}ลีก${lgAfter.name} ${lgAfter.icon}</div>` : ""}`
+        : `<p class="muted">${r.mode === "casual" ? "โหมดธรรมดา ไม่คิดแต้มแรงค์" : "แมตช์นี้ไม่มีผู้เล่นจริงอยู่ฝั่งตรงข้าม (เป็นบอท) จึงไม่คิดแต้มแรงค์"}</p>`;
+      app.innerHTML = `${hud()}
+        <div class="narrow ${run.solo ? "" : "wide"}">
+        <div class="card center">
+          ${body}
+          <h2 class="stamp ${result === 1 ? "win" : result === 0 ? "lose" : "draw"}">${title}</h2>${levelUpHTML(lvBefore)}
+          ${ratingLine}
+          <p class="muted">${MODES[r.mode].icon} ${MODES[r.mode].name} · ${FORMATS[r.format].name} · ความยาก <span class="pips">${pips(r.difficulty || 0.3)}</span> · คะแนนและเวลาตัดสินโดยเซิร์ฟเวอร์ · +${me.score} XP</p>
         </div>
-        <button class="btn violet" id="again">จับคู่อีกรอบ 🎯</button>
+        <button class="btn violet" id="again">เล่นอีกรอบ (${MODES[r.mode].name} · ${FORMATS[r.format].name}) 🔎</button>
         <button class="btn secondary" id="arena">กลับสนามดวล</button></div>`;
       bindBack(renderArena);
-      $("again").onclick = () => go(renderMatchmaking);
+      $("again").onclick = () => go(findDuel, r.mode, r.format);
       $("arena").onclick = () => go(renderArena);
       animateResult();
     });
@@ -1975,11 +2111,11 @@
       <h2>🏆 ตารางอันดับ <span class="chip">🌐 ผู้เล่นจริง</span></h2>
       <div class="tabs"><button class="tab ${tab === "world" ? "on" : ""}" id="tw">🌏 โลก</button><button class="tab ${tab === "th" ? "on" : ""}" id="tt">ประเทศไทย</button></div>
       <div class="card" id="boardcard"><p class="muted">กำลังโหลดอันดับ…</p></div>
-      <button class="btn violet" id="play">จับคู่เพื่อไต่อันดับ 🎯</button></div>`;
+      <button class="btn violet" id="play">ดวลแรงค์เพื่อไต่อันดับ 🎯</button></div>`;
     bindBack(renderArena);
     $("tw").onclick = () => go(renderLeaderboard, "world");
     $("tt").onclick = () => go(renderLeaderboard, "th");
-    $("play").onclick = () => go(renderMatchmaking);
+    $("play").onclick = () => go(findDuel, "ranked");
     const lang = state.lang;
     Promise.all([Online.leaderboard(lang, tab === "th" ? "TH" : null), Online.myRank(lang)]).then(([rows, rank]) => {
       const card = $("boardcard"); if (!card || screen !== "board") return;
@@ -2011,11 +2147,11 @@
       <div class="tabs"><button class="tab ${tab === "world" ? "on" : ""}" id="tw">🌏 โลก</button><button class="tab ${tab === "th" ? "on" : ""}" id="tt">ประเทศไทย</button></div>
       <div class="card"><p class="muted">อันดับของคุณ: <b>#${myRank + 1}</b> จาก ${rows.length} · แยกอันดับตามภาษาที่เรียน (${ccB(LANG().cc)} ${LANG().name})</p><ol class="board">${html}</ol></div>
       <p class="muted center">ช่วงทดสอบ: ผู้เล่นอื่นในตารางเป็นบอทจำลอง จนกว่าจะมีเซิร์ฟเวอร์ออนไลน์</p>
-      <button class="btn violet" id="play">จับคู่เพื่อไต่อันดับ 🎯</button></div>`;
+      <button class="btn violet" id="play">ดวลแรงค์เพื่อไต่อันดับ 🎯</button></div>`;
     bindBack(renderArena);
     $("tw").onclick = () => go(renderLeaderboard, "world");
     $("tt").onclick = () => go(renderLeaderboard, "th");
-    $("play").onclick = () => go(renderMatchmaking);
+    $("play").onclick = () => go(findDuel, "ranked");
   }
 
   // ---------- Ranked speed duel ----------
