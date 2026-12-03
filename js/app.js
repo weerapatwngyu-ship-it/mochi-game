@@ -1328,7 +1328,9 @@
     if (state.lives <= 0) return go(renderNoLives);
     const s = endlessStage(k), p = paramsOf(s);
     const n = s.kind === "boss" ? RULES.bossQuestions : 8;
-    const pool = passedWords().filter(hasForm);
+    // words from passed stages; when there are too few (e.g. the owner account opens everything), top up from all words
+    let pool = passedWords().filter(hasForm);
+    if (pool.length < n * 2) pool = [...new Set([...pool, ...learnedWords().filter(hasForm), ...ALL.filter(hasForm)])];
     const rank = w => {
       const r = state.words[w.id];
       if (state.missed.includes(w.id)) return 0;
