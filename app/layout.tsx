@@ -13,9 +13,9 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website", locale: "th_TH", siteName: SITE_NAME,
     title: SITE_NAME, description: SITE_DESC,
-    images: [{ url: "/icons/icon-512.png", width: 512, height: 512, alt: SITE_NAME }],
+    // the image itself comes from app/opengraph-image.tsx (and app/words/[slug]/opengraph-image.tsx per word)
   },
-  twitter: { card: "summary", title: SITE_NAME, description: SITE_DESC, images: ["/icons/icon-512.png"] },
+  twitter: { card: "summary_large_image", title: SITE_NAME, description: SITE_DESC },
   alternates: { canonical: "/" },
 };
 

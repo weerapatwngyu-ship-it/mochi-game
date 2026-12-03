@@ -81,7 +81,7 @@ window.PACKS["en-th"].worlds.push(
     ]
   },
   {
-    id: "w27", title: "ยอดเขาสำนวน (โลกสุดท้าย)", icon: "🏆", hue: 45, boss: { title: "ราชันย์คำศัพท์", icon: "👑" },
+    id: "w27", title: "ยอดเขาสำนวน", icon: "🏆", hue: 45, boss: { title: "ราชันย์คำศัพท์", icon: "👑" },
     lessons: [
       ["สำนวนเจ้าถิ่น", "🍰", "piece of cake|ง่ายมาก (หมูๆ)|The test was a piece of cake.|ข้อสอบหมูมาก", "break a leg|ขอให้โชคดี (ก่อนขึ้นแสดง)|Break a leg tonight!|คืนนี้ขอให้โชคดีนะ", "under the weather|ไม่ค่อยสบาย|I'm under the weather.|ฉันไม่ค่อยสบาย", "on my way|กำลังไป|I'm on my way.|ฉันกำลังไป"],
       ["จบวันและออกเดินทาง", "🌇", "call it a day|พอแค่นี้ก่อน|Let's call it a day.|วันนี้พอแค่นี้ก่อน", "hit the road|ออกเดินทาง|Time to hit the road.|ได้เวลาออกเดินทางแล้ว", "get it|เข้าใจ (ไหม)|Do you get it?|เข้าใจไหม", "figure out|หาทางออก / คิดออก|I'll figure it out.|ฉันจะหาทางเอง"],

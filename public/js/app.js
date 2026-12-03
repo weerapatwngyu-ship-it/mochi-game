@@ -1398,52 +1398,31 @@
   }
 
   // ---------- Lesson (teach) ----------
+  // Drawn by React: game/screens/LessonScreen.tsx (props are described in game/bridge.ts).
+  // app.js keeps the state and the screen order; React draws the cards and moves between them.
   function renderLesson(si, idx) {
     screen = "lesson";
-    const s = STAGES[si], w = s.words[idx], n = s.words.length;
-    app.innerHTML = `
-      ${hud()}
-      <div class="narrow">
-      <div class="row"><b>${s.icon} ${esc(s.title)}</b><span class="spacer"></span><button class="back" id="skip" style="font-size:14px">ข้ามไปสอบ →</button></div>
-      <div class="row"><div class="progress"><i style="width:${(idx + 1) / n * 100}%"></i></div><span class="muted">${idx + 1}/${n}</span></div>
-      <div class="test-hero lesson-hero"><div class="mini-m" data-talker>${Mascot.svg("idle")}</div><div class="bubble" id="lsay"></div></div>
-      <div class="card flash">
-        <div class="muted">${ccB(LANG().cc)} กำลังเรียน${LANG().name}</div>
-        <button class="speak" id="say" aria-label="ฟังเสียง">🔊</button>
-        <div class="word">${disp(w)}</div>
-        <div class="meaning">${esc(w.m)}</div>
-        ${formsLine(w, true)}
-        <div class="ex"><button class="speak" id="sayex" style="width:36px;height:36px;font-size:16px" aria-label="ฟังประโยค">🔊</button> ${esc(w.ex)}<br><span class="muted">${esc(w.exm)}</span></div>
-      </div>
-      <div class="row" style="gap:12px">
-        <button class="btn secondary" id="prev" ${idx === 0 ? "disabled" : ""} style="flex:1">ก่อนหน้า</button>
-        <button class="btn" id="next" style="flex:2">${idx === n - 1 ? "เริ่มด่านทดสอบ 🔥" : "ถัดไป →"}</button>
-      </div>
-      <p class="muted center keyhint" style="margin-top:10px">คีย์ลัด: ← → เลื่อนการ์ด · Space ฟังเสียง</p>
-      <p class="muted center touchhint" style="margin-top:10px">👆 ปัดซ้าย-ขวาเพื่อเลื่อนการ์ด</p>
-      </div>`;
+    const s = STAGES[si];
+    app.innerHTML = `${hud()}<div class="narrow" id="ui"></div>`;
     bindBack();
-    const lines = idx === 0 ? [`มาเรียนคำใหม่กัน! ฟังโมจิพูดนะ 🎵`]
-      : idx === n - 1 ? [`คำสุดท้ายแล้ว! จำ "${T(w)}" ไว้นะ`]
-      : [`"${T(w)}" แปลว่า "${w.m}"`, `พูดตามโมจินะ: ${T(w)}`, `คำนี้ใช้บ่อยมาก!`, `ลองแต่งประโยคในใจดูนะ`];
-    later(() => mascotSay($("lsay"), pick(lines)), 250);
-    speak(T(w));
-    $("say").onclick = () => speak(T(w));
-    $("sayex").onclick = () => speak(w.ex, state.lang === "en-GB" ? "en-GB" : "en-US");
-    const prev = () => idx > 0 && go(renderLesson, si, idx - 1);
-    const next = () => idx === n - 1 ? go(startTest, si, false) : go(renderLesson, si, idx + 1);
-    $("prev").onclick = prev; $("next").onclick = next;
-    // phones: swipe the card left/right
-    const card = app.querySelector(".flash");
-    let sx = null, sy = 0;
-    card.addEventListener("touchstart", e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
-    card.addEventListener("touchend", e => {
-      if (sx == null) return;
-      const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
-      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) dx < 0 ? next() : prev();
+    const cur = state.lang === "zh" ? "zh" : state.lang === "ja" ? "ja" : state.lang;
+    const unmount = window.MochiUI.mount("lesson", $("ui"), {
+      stage: { icon: s.icon, title: s.title },
+      start: idx,
+      lang: { cc: LANG().cc, name: LANG().name },
+      mascotSvg: Mascot.svg("idle"),
+      calm: calm(),
+      cards: s.words.map(w => ({
+        key: w.id, word: T(w), reading: reading(w), meaning: w.m, ex: w.ex || "", exm: w.exm || "",
+        forms: { us: w.us || w.w, uk: w.uk || w.w, zh: w.zh, py: w.py, ja: w.ja, kana: w.kana, th: w.m, cur }
+      })),
+      speak: (text, lang) => speak(text, lang),
+      exLang: state.lang === "en-GB" ? "en-GB" : "en-US",
+      mascotSay: (bubble, text) => mascotSay(bubble, text),
+      onFinish: () => go(startTest, si, false),
+      onSkip: () => go(startTest, si, false)
     });
-    $("skip").onclick = () => go(startTest, si, false);
-    onKeys(e => { if (e.key === "ArrowRight") next(); else if (e.key === "ArrowLeft") prev(); else if (e.key === " ") { e.preventDefault(); speak(T(w)); } });
+    onLeave(unmount);
   }
 
   // ---------- Boss ----------

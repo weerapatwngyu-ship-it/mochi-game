@@ -6,12 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 
-const PACK_FILES = [
-  "en-th.js", "en-th-real-1.js", "en-th-real-2.js", "en-th-real-3.js", "en-th-real-4.js",
-  "extra-1.js", "extra-2.js", "extra-3.js",
-  "extra-ja-1.js", "extra-ja-2.js", "extra-ja-3.js",
-  "sentences.js",
-];
+import { PACK_FILES } from "./packs";
 
 type RawWord = { w: string; m: string; ex?: string; exm?: string };
 type RawStage = { id: string; title: string; icon: string; words: RawWord[] };

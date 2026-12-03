@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   // the word data lives in public/packs/*.js (shared with the game); make sure the server build can read it
-  outputFileTracingIncludes: { "/**": ["./public/packs/**"] },
+  outputFileTracingIncludes: { "/**": ["./public/packs/**", "./public/icons/icon-192.png"] },
   async headers() {
     return [
       // the service worker must never be cached, or phones keep an old game

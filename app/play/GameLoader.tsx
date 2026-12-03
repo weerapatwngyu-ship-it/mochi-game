@@ -1,11 +1,11 @@
 "use client";
 import { useEffect } from "react";
+import { PACK_FILES } from "@/lib/packs";
+import { registerMochiUI } from "@/game/mount";
 
 // Same scripts, same order as the old index.html. The game reads window.* globals set by the earlier ones.
 const SCRIPTS = [
-  "/packs/en-th.js", "/packs/en-th-real-1.js", "/packs/en-th-real-2.js", "/packs/en-th-real-3.js", "/packs/en-th-real-4.js",
-  "/packs/extra-1.js", "/packs/extra-2.js", "/packs/extra-3.js",
-  "/packs/extra-ja-1.js", "/packs/extra-ja-2.js", "/packs/extra-ja-3.js", "/packs/sentences.js",
+  ...PACK_FILES.map(f => `/packs/${f}`),
   "/js/icons.js", "/js/iconize.js", "/js/mascot.js",
   // online: Supabase (optional — the game runs offline if this can't load)
   "/js/config.js",
@@ -21,6 +21,7 @@ export default function GameLoader() {
     // The game is a one-shot script: run it once per page load (React may run effects twice in dev)
     if (window.__mochiBooted) return;
     window.__mochiBooted = true;
+    registerMochiUI();   // React screens, ready before app.js runs
     for (const src of SCRIPTS) {
       const s = document.createElement("script");
       s.src = src;

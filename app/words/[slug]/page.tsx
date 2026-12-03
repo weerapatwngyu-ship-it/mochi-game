@@ -23,6 +23,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     description: `${w.w} แปลว่า "${w.m}" ${extra} พร้อมเสียงอ่านและตัวอย่างประโยค${w.ex ? `: ${w.ex}` : ""}`.slice(0, 160),
     alternates: { canonical: `/words/${w.slug}` },
     openGraph: { title: `${w.w} แปลว่า ${w.m}`, url: `/words/${w.slug}` },
+    twitter: { title: `${w.w} แปลว่า ${w.m}` },
   };
 }
 

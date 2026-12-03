@@ -1,12 +1,12 @@
 // Service worker: lets the installed app open and play offline.
 // Bump VERSION whenever you change any game file, so phones fetch the new version.
-const VERSION = "mochi-v37";
+const VERSION = "mochi-v38";
 const FILES = [
   "/play", "/manifest.webmanifest",
   "/css/styles.css", "/js/app.js", "/js/mascot.js", "/js/icons.js", "/js/iconize.js", "/js/config.js", "/js/online.js",
-  "/packs/en-th.js", "/packs/en-th-real-1.js", "/packs/en-th-real-2.js", "/packs/en-th-real-3.js", "/packs/en-th-real-4.js",
-  "/packs/extra-1.js", "/packs/extra-2.js", "/packs/extra-3.js",
-  "/packs/extra-ja-1.js", "/packs/extra-ja-2.js", "/packs/extra-ja-3.js", "/packs/sentences.js",
+  "/packs/en-th.js", "/packs/en-th-real-1.js", "/packs/en-th-real-2.js", "/packs/en-th-real-3.js", "/packs/en-th-real-4.js", "/packs/en-th-real-5.js",
+  "/packs/extra-1.js", "/packs/extra-2.js", "/packs/extra-3.js", "/packs/extra-4.js",
+  "/packs/extra-ja-1.js", "/packs/extra-ja-2.js", "/packs/extra-ja-3.js", "/packs/extra-ja-4.js", "/packs/sentences.js",
   "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-512.png", "/icons/apple-touch-icon.png"
 ];
 

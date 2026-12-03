@@ -178,5 +178,11 @@ window.SENTENCES = {
   "on my way": "我:wǒ 在:zài 路上:lùshang 了:le | 今:いま 向かって:むかって います",
   "call it a day": "今天:jīntiān 就:jiù 到:dào 这里:zhèlǐ 吧:ba | 今日:きょう は ここ まで に しましょう",
   "in a hurry": "我:wǒ 在:zài 赶时间:gǎn shíjiān | 今:いま 急いで:いそいで います",
-  "make sense": "这:zhè 很:hěn 有道理:yǒu dàolǐ | それ は もっとも です"
+  "make sense": "这:zhè 很:hěn 有道理:yǒu dàolǐ | それ は もっとも です",
+  // w28 ฤดูกาลและการแต่งตัว
+  "sunny": "今天:jīntiān 天气:tiānqì 很:hěn 晴朗:qínglǎng | 今日:きょう は 晴れ:はれ です",
+  "snow": "我:wǒ 想:xiǎng 看:kàn 雪:xuě | 雪:ゆき が 見たい:みたい です",
+  "socks": "我:wǒ 需要:xūyào 干净的:gānjìng de 袜子:wàzi | きれいな 靴下:くつした が 必要:ひつよう です",
+  "scarf": "这条:zhè tiáo 围巾:wéijīn 很:hěn 暖和:nuǎnhuo | この マフラー は とても 暖かい:あたたかい です",
+  "forecast": "天气预报:tiānqì yùbào 说:shuō 会:huì 下雨:xiàyǔ | 天気予報:てんきよほう に よると 雨:あめ です"
 };

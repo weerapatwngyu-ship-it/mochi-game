@@ -37,6 +37,29 @@ npm run dev
    (เช่น `https://xxx.vercel.app/play`) ไม่งั้นลิงก์ล็อกอินทางอีเมล/Google จะเด้งกลับผิดที่
 4. หลัง deploy: ส่ง `https://โดเมน/sitemap.xml` ใน Google Search Console
 
-## แผนต่อไป
+## เพิ่มคำศัพท์ / โลกใหม่
 
-เกม (`public/js/app.js`) ยังเป็น JavaScript เดิม ค่อยๆ ย้ายทีละหน้าจอเป็น React component ได้โดยเว็บไม่พัง
+1. คำ + คำแปล + ตัวอย่างประโยค: `public/packs/en-th-real-*.js` (โลกใหม่ให้ต่อท้ายเสมอ เพราะความคืบหน้าผู้เล่นผูกกับลำดับด่าน)
+2. ภาษาจีน + พินอิน: `public/packs/extra-*.js` · ภาษาญี่ปุ่น: `public/packs/extra-ja-*.js`
+3. ประโยคสำหรับด่านแต่งประโยค (ไม่บังคับ): `public/packs/sentences.js`
+4. ไฟล์ใหม่ต้องเพิ่มชื่อใน `lib/packs.ts` และ `public/sw.js` (แล้วเพิ่ม VERSION ใน sw.js)
+5. ไอคอนหมวดใช้อีโมจิที่มีใน `public/js/icons.js` เท่านั้น
+6. เสียงจีน/ญี่ปุ่น: รัน `tools/make-voice.ps1 -Lang zh` และ `-Lang ja` บน Windows (ทำเฉพาะคำที่ยังไม่มีไฟล์)
+   ระหว่างที่ยังไม่มีไฟล์เสียง เกมใช้เสียงอ่านของเครื่องผู้เล่นแทนอัตโนมัติ
+
+## รูปแชร์โซเชียล
+
+`app/opengraph-image.tsx` (ทั้งเว็บ) และ `app/words/[slug]/opengraph-image.tsx` (การ์ดของแต่ละคำ) วาดด้วย `lib/og.tsx`
+
+## ย้ายเกมไป React ทีละหน้าจอ
+
+`public/js/app.js` ยังถือ state และลำดับหน้าจอ หน้าจอที่ย้ายแล้วอยู่ใน `game/screens/` และถูกเรียกผ่าน
+`MochiUI.mount("ชื่อหน้าจอ", element, props)` (ดู `game/bridge.ts`, `game/mount.tsx`)
+
+| หน้าจอ | สถานะ |
+|---|---|
+| บทเรียน (การ์ดคำศัพท์) — `game/screens/LessonScreen.tsx` | ✅ React |
+| หน้าแรก/แผนที่, ทดสอบ, บอส, มินิเกม, ดวล, วัดระดับ, ต้อนรับ | ⏳ ยังเป็น app.js |
+
+วิธีย้ายหน้าจอถัดไป: เขียน component ใน `game/screens/` → เพิ่ม props ใน `ScreenProps` (`game/bridge.ts`) →
+ลงทะเบียนใน `SCREENS` (`game/mount.tsx`) → ใน app.js เปลี่ยนฟังก์ชัน `renderXxx` ให้เรียก `MochiUI.mount(...)`
