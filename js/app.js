@@ -1980,7 +1980,9 @@
       const bySlot = {}; s.players.forEach(p => bySlot[p.slot] = p);
       // you first, then everyone else in seat order
       const seats = [...s.players.filter(p => p.user_id === me), ...Array.from({ length: s.room.size }, (_, i) => bySlot[i]).filter(p => !p || p.user_id !== me)];
-      el.innerHTML = seats.map(p => seatHTML(p, me)).join("");
+      // redraw only when a seat changes: a redraw restarts the seats' fade-in, and the countdown calls this twice a second
+      const html = seats.map(p => seatHTML(p, me)).join("");
+      if (html !== el.dataset.html) { el.dataset.html = html; el.innerHTML = html; }
       const real = s.players.filter(p => p.user_id).length;
       const wait = Math.max(0, new Date(s.room.fill_at).getTime() - Online.now());
       $("mmnote").textContent = s.room.status === "waiting"
