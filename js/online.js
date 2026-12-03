@@ -64,6 +64,9 @@
     async loginEmail(email) {  // on another device: magic link to an existing account
       must(await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname } }));
     },
+    async emailSignIn(email) {  // welcome screen: one link signs in, creating the account if it's new
+      must(await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: location.origin + location.pathname } }));
+    },
     // After the player confirms in their email (maybe on another device), the session here still says "guest":
     // a fresh token from the server carries the confirmed email.
     async refreshUser() {

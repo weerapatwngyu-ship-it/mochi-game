@@ -166,7 +166,7 @@
   }
   document.addEventListener("click", e => { const b = e.target.closest(".form[data-say]"); if (b) speak(b.dataset.say, b.dataset.lang); });
   // Progress is kept per language; these fields are swapped in and out when the player switches
-  const PER_LANG = ["passed", "fails", "stars", "best", "words", "missed", "rating", "duels", "endless"];
+  const PER_LANG = ["placed", "passed","fails", "stars", "best", "words", "missed", "rating", "duels", "endless"];
   const blankLang = () => ({ passed: {}, fails: {}, stars: {}, best: {}, words: {}, missed: [], rating: 1000, duels: { w: 0, l: 0, d: 0 }, endless: 0 });
   function switchLang(code) {
     if (code === state.lang || !LANGS[code]) return;
@@ -1153,7 +1153,7 @@
       if (!/^\S+@\S+\.\S+$/.test(email())) return msg("ใส่อีเมลที่เคยผูกไว้ในช่องด้านบนก่อน");
       try { await Online.loginEmail(email()); msg("ส่งอีเมลแล้ว · เปิดอีเมลจาก Supabase Auth ในเครื่องนี้ แล้วแตะลิงก์สีฟ้า Log In"); } catch (e) { msg("ไม่สำเร็จ: " + e.message); }
     };
-    if ($("accout")) $("accout").onclick = async () => { if (confirm("ออกจากระบบ? ความคืบหน้ายังอยู่ในเครื่องนี้")) { await Online.signOut(); Online.init(); go(renderHome); } };
+    if ($("accout")) $("accout").onclick = async () => { if (confirm("ออกจากระบบ? ความคืบหน้ายังอยู่ในเครื่องนี้")) { await Online.signOut(); await Online.init(); go(renderWelcome); } };
   }
 
   // Jump bar: tap a world to scroll to it on the long map
@@ -1187,6 +1187,7 @@
   // Phones show one tab of the home screen at a time (map / duel / review / me); desktops show map + side panel together.
   let homeTab = "map";
   function renderHome(tab = homeTab) {
+    if (needsPlacement()) return renderPlacementIntro();
     screen = "home";
     homeTab = tab;
     tickLives();
@@ -1196,7 +1197,7 @@
     const [bd, bn] = basicsProgress();
     const msg = state.lives === 0 ? "ชีวิตหมดแล้ว! ทบทวนคำเพื่อแลกชีวิต หรือรอสักพักนะ"
       : current === -1 ? `ผ่านครบ ${STAGES.length} ด่านแล้ว! เส้นทางไม่รู้จบเปิดแล้ว ♾️ ผ่านไป ${state.endless || 0} ด่าน`
-      : !state.words[ALL[0].id] ? `สวัสดี! ฉันชื่อโมจิ มาเรียน${LANG().name}ด้วยกันนะ แตะด่านแรกได้เลย`
+      : !state.words[ALL[0].id] && current === 0 ? `สวัสดี! ฉันชื่อโมจิ มาเรียน${LANG().name}ด้วยกันนะ แตะด่านแรกได้เลย`
       : !arenaOpen() ? `อีก ${bn - bd} ด่านจะปลดล็อกสนามดวล! ด่านต่อไป: ${STAGES[current].title} ${STAGES[current].icon}`
       : `ด่านต่อไป: ${STAGES[current].title} ${STAGES[current].icon}`;
     const worlds = WORLDS.map((wd, wi) => worldHTML(wd, wi, current)).join(`<div class="w-link"></div>`);
@@ -2320,8 +2321,123 @@
     animateResult();
   }
 
+  // ---------- Placement quiz: questions from easy to hard worlds decide where a new player starts ----------
+  // Two questions per level; the quiz stops at the first wrong answer. Each fully-correct level skips the worlds before it.
+  const PLACE_LEVELS = [1, 3, 6, 10, 15, 21, 26].filter(wi => wi < WORLDS.length);
+  const PLACE_NAMES = ["มือใหม่", "พื้นฐาน", "เริ่มคล่อง", "ระดับกลาง", "กลางค่อนสูง", "สูง", "เชี่ยวชาญ", "สุดยอด"];
+  const needsPlacement = () => !state.placed && !Object.keys(state.words || {}).length && !Object.keys(state.passed || {}).length;
+  function renderPlacementIntro() {
+    screen = "placement";
+    app.innerHTML = `${hud(false)}<div class="narrow welcome">
+      <div class="card hero">${Mascot.svg("idle")}<div class="bubble" id="say"></div></div>
+      <div class="card">
+        <h2 class="center" style="margin-top:0">🎯 วัดระดับก่อนเริ่ม</h2>
+        <p class="muted">ตอบคำถามภาษา${LANG().name} จากง่ายไปยาก ไม่เกิน ${PLACE_LEVELS.length * 2} ข้อ (ประมาณ 2 นาที) แล้วโมจิจะพาไปเริ่มที่โลกที่เหมาะกับคุณ ข้ามส่วนที่รู้แล้วได้เลย</p>
+        <p class="muted">ไม่เสียชีวิต · ไม่รู้ก็ตอบผิดได้ ไม่ต้องเดา</p>
+        <button class="btn" id="pstart">เริ่มวัดระดับ</button>
+        <button class="btn secondary" id="pzero">🌱 ยังไม่เคยเรียน เริ่มจากด่านแรก</button>
+      </div></div>`;
+    later(() => mascotSay($("say"), "เคยเรียนมาบ้างไหม? มาวัดระดับกันก่อน จะได้ไม่ต้องเริ่มจากคำง่ายๆ", app.querySelector(".hero")), 300);
+    $("pstart").onclick = startPlacement;
+    $("pzero").onclick = () => { state.placed = 1; state.difficulty = 0; save(); go(renderHome, "map"); };
+  }
+  function startPlacement() {
+    const qs = [];
+    PLACE_LEVELS.forEach((wi, lv) => {
+      shuffle(ALL.filter(w => w.wi === wi && hasForm(w))).slice(0, 2).forEach((w, k) =>
+        qs.push(Object.assign(buildQ(w, k ? "reverse" : "meaning", false, 0, { t: 0.4, near: false, typeHint: false }), { lv })));
+    });
+    go(renderPlacementQ, { qs, i: 0, right: 0 });
+  }
+  function renderPlacementQ(run) {
+    screen = "placement";
+    const q = run.qs[run.i];
+    app.innerHTML = `${hud(false)}<div class="narrow">
+      <div class="row wraprow"><b>🎯 วัดระดับ</b><span class="chip">ระดับ ${q.lv + 1}/${PLACE_LEVELS.length}</span><span class="spacer"></span><button class="back" id="pstop" style="font-size:13px">ไม่รู้แล้ว หยุดตรงนี้</button></div>
+      <div class="row"><div class="progress"><i style="width:${run.i / run.qs.length * 100}%"></i></div><span class="muted">${run.i + 1}/${run.qs.length}</span></div>
+      <div id="q">${questionHTML(q)}</div><div id="fb"></div></div>`;
+    $("pstop").onclick = () => go(renderPlacementResult, run);
+    bindQuestion($("q"), q, ok => {
+      if (ok) run.right++;
+      const end = !ok || run.i === run.qs.length - 1;
+      const w = q.word;
+      $("fb").innerHTML = `<div class="feedback ${ok ? "good" : "bad"}">${ok ? "ถูกต้อง!" : "ยังไม่ถูก"} · <b>${disp(w)}</b> = ${esc(w.m)}</div>
+        <div style="height:12px"></div><button class="btn" id="nx">${end ? "ดูผลวัดระดับ" : "ข้อถัดไป"} <kbd>Enter</kbd></button>`;
+      const nx = $("nx");
+      setTimeout(() => nx.focus(), 50);
+      nx.onclick = () => { run.i++; end ? go(renderPlacementResult, run) : go(renderPlacementQ, run); };
+    });
+  }
+  function renderPlacementResult(run) {
+    screen = "placement";
+    const lv = Math.min(PLACE_LEVELS.length, Math.floor(run.right / 2));
+    const startWi = lv ? PLACE_LEVELS[lv - 1] : 0, wd = WORLDS[startWi];
+    const skip = STAGES.filter(s => s.wi < startWi).length;
+    app.innerHTML = `${hud(false)}<div class="narrow welcome">
+      <div class="card hero">${Mascot.svg(lv ? "happy" : "idle")}<div class="bubble" id="say"></div></div>
+      <div class="card center">
+        <p class="muted" style="margin:0">ระดับของคุณ</p>
+        <h2 style="margin:4px 0">${PLACE_NAMES[lv]}</h2>
+        <p>ตอบถูก ${run.right} ข้อ · เริ่มที่โลก ${startWi + 1}: <b>${wd.icon} ${esc(wd.title)}</b></p>
+        ${skip ? `<p class="muted">ข้าม ${skip} ด่านที่รู้แล้ว${startWi >= TUTORIAL_COUNT ? " · สนามดวลเปิดให้แล้ว ⚔️" : ""}</p>` : ""}
+        <button class="btn" id="pgo">🚀 ${skip ? `เริ่มที่โลก ${startWi + 1}` : "เริ่มเรียนเลย"}</button>
+        ${skip ? `<button class="btn secondary" id="pzero">🌱 เริ่มจากด่านแรกแทน</button>` : ""}
+      </div></div>`;
+    later(() => mascotSay($("say"), lv ? `เก่งมาก! ไปเริ่มที่${wd.title}กัน` : "ไม่เป็นไร เริ่มจากพื้นฐานไปด้วยกันนะ 🌱", app.querySelector(".hero")), 300);
+    if (lv) confetti(40);
+    $("pgo").onclick = () => {
+      STAGES.forEach(s => { if (s.wi < startWi) state.passed[s.id] = true; });
+      state.difficulty = lv === 0 ? 0 : lv >= 2 ? 2 : 1;
+      state.placed = startWi + 1; save(); go(renderHome, "map");
+    };
+    if ($("pzero")) $("pzero").onclick = () => { state.placed = 1; save(); go(renderHome, "map"); };
+  }
+
+  // ---------- Welcome: sign in first (one tap with Google, or an email link); signed-in players skip it ----------
+  function renderWelcome() {
+    screen = "welcome";
+    app.innerHTML = `<div class="narrow welcome">
+      <div class="logo big">🥟 โมจิ<span>ดวลคำศัพท์</span></div>
+      <div class="card hero">${Mascot.svg("idle")}<div class="bubble" id="say"></div></div>
+      <div class="card">
+        <h3 class="center" style="margin-top:0">เข้าสู่ระบบ</h3>
+        <p class="muted center">ความคืบหน้าจะไม่หาย และเล่นต่อได้ทุกเครื่อง</p>
+        <div id="wsocial"></div>
+        <p class="muted center" style="margin:14px 0 6px">หรือใช้อีเมล (ส่งลิงก์เข้าสู่ระบบให้ ไม่ต้องตั้งรหัสผ่าน)</p>
+        <input id="wemail" class="typebox small" type="email" autocomplete="email" placeholder="อีเมลของคุณ">
+        <button class="btn secondary" id="wsend">ส่งลิงก์เข้าสู่ระบบ</button>
+        <p class="muted" id="wmsg"></p>
+      </div>
+      <p class="center"><button class="back" id="wguest" style="font-size:13px">เล่นโดยไม่ล็อกอิน (เก็บความคืบหน้าในเครื่องนี้เท่านั้น)</button></p>
+    </div>`;
+    later(() => mascotSay($("say"), "สวัสดี! ฉันชื่อโมจิ เข้าสู่ระบบแล้วมาเรียนด้วยกันนะ", app.querySelector(".hero")), 300);
+    const msg = t => { $("wmsg").textContent = t; };
+    Online.providers().then(list => {
+      const box = $("wsocial"); if (!box) return;
+      box.innerHTML = list.filter(k => PROVIDERS[k]).map(k => `<button class="btn social-btn sb-${k}" data-p="${k}"><span class="sb-ico">${PROVIDERS[k].icon}</span>เข้าสู่ระบบด้วย ${PROVIDERS[k].name}</button>`).join("");
+      box.querySelectorAll("[data-p]").forEach(b => b.onclick = async () => {
+        b.disabled = true;
+        try { await Online.signInWith(b.dataset.p); } catch (e) { b.disabled = false; msg("ไม่สำเร็จ: " + e.message); }
+      });
+    });
+    $("wsend").onclick = async () => {
+      const email = $("wemail").value.trim();
+      if (!/^\S+@\S+\.\S+$/.test(email)) return msg("อีเมลไม่ถูกต้อง");
+      $("wsend").disabled = true;
+      try { await Online.emailSignIn(email); msg("ส่งแล้ว! เปิดอีเมลจาก Supabase Auth ในเครื่องนี้ แล้วแตะลิงก์ในอีเมล (ดูในโฟลเดอร์สแปมด้วย)"); }
+      catch (e) { $("wsend").disabled = false; msg("ไม่สำเร็จ: " + e.message); }
+    };
+    $("wguest").onclick = () => go(renderHome);
+  }
+
   tickLives(); save();
-  go(renderHome);
+  // Online: wait for the account and the cloud save, then the welcome screen (guests) or the game (signed in)
+  if (window.Online && Online.enabled) {
+    screen = "splash";
+    app.innerHTML = `<div class="narrow welcome"><div class="logo big">🥟 โมจิ<span>ดวลคำศัพท์</span></div><div class="card hero">${Mascot.svg("idle")}<div class="bubble">กำลังโหลด…</div></div></div>`;
+    setTimeout(() => { if (screen === "splash") go(renderHome); }, 8000);
+  } else go(renderHome);
+  const enterGame = () => { if (screen === "splash") go(Online.user && Online.isGuest ? renderWelcome : renderHome); };
 
   // ---------- Online start-up: guest sign-in, then pick the newer of local vs cloud save ----------
   if (window.Online && Online.enabled) {
@@ -2331,6 +2447,8 @@
       if (u && !u.is_anonymous && state.pendingEmail) { delete state.pendingEmail; save(); }
       const uid = u ? u.id : null;
       if (uid !== lastUid) { lastUid = uid; if (screen === "home") go(renderHome); }
+      // signed in from the welcome screen (e.g. the email link opened in another tab): reload to pick up that account's save
+      if (screen === "welcome" && u && !u.is_anonymous) location.reload();
     });
     // a sign-in that failed at the provider comes back with an error in the address
     const back = new URLSearchParams(location.hash.slice(1) + "&" + location.search.slice(1));
@@ -2340,7 +2458,7 @@
       history.replaceState(null, "", location.pathname);
     }
     Online.init().then(async u => {
-      if (!u) return;
+      if (!u) return go(renderHome);
       try {
         const cloud = await Online.loadSave();
         const localHasProgress = Object.keys(state.words || {}).length > 0 || Object.keys(state.prog || {}).length > 0;
@@ -2353,6 +2471,7 @@
         }
         syncRating();
       } catch (e) { console.warn("cloud sync failed", e); }
+      enterGame();
     });
     // Playing on two devices: upload right away when leaving the app, and pick up the
     // other device's newer progress when coming back (only between games, never mid-run).

@@ -742,3 +742,10 @@ html.calm .tile.in, html.calm .build-line.wrong { animation: none; }
 .sb-twitter .sb-ico, .sb-x .sb-ico { background: #000; }
 .sb-facebook .sb-ico { background: #1877f2; }
 .sb-discord .sb-ico { background: #5865f2; }
+
+/* Welcome (sign-in first) and placement screens */
+.welcome { max-width: 460px; padding-top: 18px; }
+.welcome .logo.big { justify-content: center; font-size: 30px; margin: 6px 0 14px; }
+.welcome .logo.big span { display: inline-block; font-size: 15px; }
+.welcome .hero { margin-bottom: 14px; }
+.welcome .btn + .btn { margin-top: 8px; }
