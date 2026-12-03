@@ -1043,7 +1043,7 @@
       <button class="btn secondary" id="accsave">บันทึกชื่อ</button>
       ${guest && state.pendingEmail ? `<div class="pending-email">
           <p>📧 ส่งอีเมลยืนยันไปที่ <b>${esc(state.pendingEmail)}</b> แล้ว</p>
-          <p class="muted">เปิดอีเมล กดปุ่ม <b>Confirm</b> ในอีเมล แล้วกลับมากดปุ่มนี้</p>
+          <p class="muted">เปิดอีเมลจาก <b>Supabase Auth</b> หัวข้อ “Confirm your new email address” แล้วแตะลิงก์สีฟ้า <b>Confirm new email address</b> จากนั้นกลับมาที่เกม (หรือกดปุ่มนี้)</p>
           <button class="btn" id="accdone">✅ ยืนยันในอีเมลแล้ว</button>
           <p class="center"><button class="back" id="acccancel" style="font-size:13px">ใช้อีเมลอื่น / ส่งใหม่</button></p></div>`
       : guest ? `<p class="muted" style="margin-top:12px">ผูกอีเมลไว้ ความคืบหน้าจะไม่หาย และเล่นต่อในเครื่องอื่นได้</p>
@@ -1064,7 +1064,7 @@
       banner("✅ ผูกอีเมลสำเร็จ!", "", 1600);
     } else if (byButton) {
       const b = $("accdone"); if (b) { b.disabled = false; b.textContent = "✅ ยืนยันในอีเมลแล้ว"; }
-      const m = $("accmsg"); if (m) m.textContent = "ยังไม่พบการยืนยัน · กดปุ่ม Confirm ในอีเมลก่อน (ดูในโฟลเดอร์สแปมด้วย)";
+      const m = $("accmsg"); if (m) m.textContent = "ยังไม่พบการยืนยัน · แตะลิงก์สีฟ้า Confirm new email address ในอีเมลก่อน (ดูในโฟลเดอร์สแปมด้วย)";
     }
   }
   setInterval(() => { if (state.pendingEmail && screen === "home" && document.visibilityState === "visible") checkLinked(); }, 5000);
@@ -1091,7 +1091,7 @@
     if ($("acccancel")) $("acccancel").onclick = () => { delete state.pendingEmail; save(); go(renderHome); };
     if ($("acclogin")) $("acclogin").onclick = async () => {
       if (!/^\S+@\S+\.\S+$/.test(email())) return msg("ใส่อีเมลที่เคยผูกไว้ในช่องด้านบนก่อน");
-      try { await Online.loginEmail(email()); msg("ส่งลิงก์ล็อกอินแล้ว เปิดลิงก์จากอีเมลในเครื่องนี้"); } catch (e) { msg("ไม่สำเร็จ: " + e.message); }
+      try { await Online.loginEmail(email()); msg("ส่งอีเมลแล้ว · เปิดอีเมลจาก Supabase Auth ในเครื่องนี้ แล้วแตะลิงก์สีฟ้า Log In"); } catch (e) { msg("ไม่สำเร็จ: " + e.message); }
     };
     if ($("accout")) $("accout").onclick = async () => { if (confirm("ออกจากระบบ? ความคืบหน้ายังอยู่ในเครื่องนี้")) { await Online.signOut(); Online.init(); go(renderHome); } };
   }
