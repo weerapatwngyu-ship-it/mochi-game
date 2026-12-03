@@ -28,6 +28,7 @@
     enabled,
     get user() { return user; },
     get isGuest() { return !!(user && user.is_anonymous); },
+    get savePending() { return !!saveTimer; },
     onAuth(f) { listeners.add(f); return () => listeners.delete(f); },
     now: () => Date.now() + offset,            // server clock, estimated
 
@@ -70,13 +71,15 @@
       if (!user) return null;
       return must(await sb.from("saves").select("data,updated_at").eq("user_id", user.id).maybeSingle());
     },
-    pushSave(data) {          // debounced: at most one upload every 3 s
+    pushSave(data, now = false) {   // debounced: at most one upload every 3 s (now = upload right away)
       if (!user) return;
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(async () => {
+      const up = async () => {
+        saveTimer = null;
         const { error } = await sb.from("saves").upsert({ user_id: user.id, data, updated_at: new Date().toISOString() });
         if (error) console.warn("cloud save failed", error);
-      }, 3000);
+      };
+      if (now) up(); else saveTimer = setTimeout(up, 3000);
     },
 
     // ---------- duels ----------

@@ -2133,5 +2133,20 @@
         syncRating();
       } catch (e) { console.warn("cloud sync failed", e); }
     });
+    // Playing on two devices: upload right away when leaving the app, and pick up the
+    // other device's newer progress when coming back (only between games, never mid-run).
+    document.addEventListener("visibilitychange", async () => {
+      if (!Online.user) return;
+      if (document.visibilityState === "hidden") { if (Online.savePending) Online.pushSave(state, true); return; }
+      if (screen !== "home" || Online.savePending) return;
+      try {
+        const cloud = await Online.loadSave();
+        if (cloud && cloud.data && (cloud.data._savedAt || 0) > (state._savedAt || 0) && screen === "home") {
+          state = Object.assign(fresh(), cloud.data); applyMotion();
+          localStorage.setItem(KEY, JSON.stringify(state));
+          go(renderHome);
+        }
+      } catch (e) { console.warn("cloud refresh failed", e); }
+    });
   }
 })();
