@@ -178,7 +178,8 @@
   }
   const TUTORIAL_COUNT = WORLDS.filter(w => w.tutorial).length;
   // The arena opens once the whole tutorial (worlds 1-3) is cleared
-  const BASICS_BOSS = WORLDS[TUTORIAL_COUNT - 1].id + "-boss";
+  // Casual duels open after the world-1 boss; ranked duels (and the leaderboard climb) after the world-2 boss
+  const CASUAL_BOSS = WORLDS[0].id + "-boss", RANKED_BOSS = WORLDS[1].id + "-boss";
 
   // ---------- State ----------
   const KEY = "mochi-proto-v1";
@@ -673,8 +674,9 @@
     if (yes !== unlockAll) { unlockAll = yes; if (screen === "home") go(renderHome); }
   }
   const unlocked = i => unlockAll || i === 0 || !!state.passed[STAGES[i - 1].id];
-  const arenaOpen = () => unlockAll || !!state.passed[BASICS_BOSS];
-  const basicsProgress = () => { const st = STAGES.filter(s => s.wi < TUTORIAL_COUNT); return [st.filter(s => state.passed[s.id]).length, st.length]; };
+  const arenaOpen = () => unlockAll || !!state.passed[CASUAL_BOSS];
+  const rankedOpen = () => unlockAll || !!state.passed[RANKED_BOSS];
+  const worldProgress = wi => { const st = STAGES.filter(s => s.wi === wi); return [st.filter(s => state.passed[s.id]).length, st.length]; };
   const isTutorial = st => !st.endless && WORLDS[st.wi].tutorial;
   const diffOf = st => isTutorial(st) ? RULES.difficulties[state.difficulty] : RULES.difficulties[1];
 
@@ -966,7 +968,7 @@
       <span class="chip langchip" title="ภาษาที่เรียน">${ccB(LANG().cc)} <span class="ln">${LANG().name}</span></span>
       <span class="chip lifechip"><span class="hearts" data-hearts>${heartsHTML()}</span><span class="hcount">❤️ <b data-hcount>${state.lives}</b></span><span class="muted hregen" data-regen>${regenText()}</span></span>
       <span class="chip lvchip">⭐ Lv ${level()}<span class="xpbar"><i style="width:${into / RULES.xpPerLevel * 100}%"></i></span></span>
-      <span class="chip rankchip">${arenaOpen() ? `${league(state.rating).icon} ${state.rating}` : `🔒<span class="rt"> อันดับ</span>`}</span>
+      <span class="chip rankchip">${rankedOpen() ?`${league(state.rating).icon} ${state.rating}` : `🔒<span class="rt"> อันดับ</span>`}</span>
     </header>`;
   }
   const bindBack = (fn = renderHome) => { const b = $("back"); if (b) b.onclick = () => go(fn); };
@@ -1054,12 +1056,12 @@
         <p class="muted">ตอบไวและถูกได้มากกว่า · จับคู่ตามแต้มอันดับ · แยกอันดับตามภาษา</p>
         <button class="btn violet" id="arena">เข้าสนามดวล</button></div>`;
     }
-    const [d, n] = basicsProgress();
+    const [d, n] = worldProgress(0);
     return `<div class="card arena-card lockedcard">
       <div class="row"><h3>🔒 สนามดวล</h3></div>
-      <p>ผ่าน <b>โลกฝึกสอน 1–${TUTORIAL_COUNT}</b> ให้ครบ รวมบอส เพื่อปลดล็อก (ระดับไหนก็ได้)</p>
+      <p>ผ่าน <b>โลก 1</b> ให้ครบ รวมบอส เพื่อปลดล็อกดวลแบบธรรมดา · ผ่านโลก 2 เพื่อปลดล็อกดวลแรงค์</p>
       <div class="row"><div class="progress"><i style="width:${d / n * 100}%"></i></div><b>${d}/${n}</b></div>
-      <ul class="unlock-list"><li>🎯 จับคู่จัดอันดับ</li><li>👥 ดวลกับเพื่อนข้าง ๆ</li><li>🏆 ตารางอันดับโลก</li></ul></div>`;
+      <ul class="unlock-list"><li>⚔️ ดวลธรรมดา (หลังโลก 1)</li><li>👥 ดวลกับเพื่อนข้าง ๆ</li><li>🎯 ดวลแรงค์ + 🏆 อันดับโลก (หลังโลก 2)</li></ul></div>`;
   }
   function langCardHTML() {
     return `<div class="card langcard">
@@ -1194,7 +1196,7 @@
     // (a sentence stage added to a world whose boss is already beaten stays optional)
     const current = STAGES.findIndex((s, i) => unlocked(i) && !state.passed[s.id] && !(s.kind === "sentence" && state.passed[WORLDS[s.wi].id + "-boss"]));
     const canReview = state.lives < RULES.maxLives && learnedWords().length >= 4;
-    const [bd, bn] = basicsProgress();
+    const [bd, bn] = worldProgress(0);
     const msg = state.lives === 0 ? "ชีวิตหมดแล้ว! ทบทวนคำเพื่อแลกชีวิต หรือรอสักพักนะ"
       : current === -1 ? `ผ่านครบ ${STAGES.length} ด่านแล้ว! เส้นทางไม่รู้จบเปิดแล้ว ♾️ ผ่านไป ${state.endless || 0} ด่าน`
       : !state.words[ALL[0].id] && current === 0 ? `สวัสดี! ฉันชื่อโมจิ มาเรียน${LANG().name}ด้วยกันนะ แตะด่านแรกได้เลย`
@@ -1346,7 +1348,8 @@
         <p>ทดสอบรวมคำศัพท์ทั้ง <b>${esc(wd.title)}</b> · ${n} ข้อ · ต้องถูก ${Math.ceil(n * passRateOf(s))} ข้อ</p>
         <p class="pips big-pips" title="ความยาก">${pips(intensity(s))}</p>
         <p class="muted">ตอบถูกแต่ละข้อ = โจมตีบอส · ${diffOf(s).costsLife ? "ไม่ผ่านเสีย 1 ชีวิต" : "ระดับง่ายไม่เสียชีวิต"}${wd.tutorial ? ` · ระดับ ${diffOf(s).icon} ${diffOf(s).name}` : ""}</p>
-        ${s.id === BASICS_BOSS && !arenaOpen() ? `<p class="unlock-note">🏆 ชนะบอสนี้เพื่อจบการฝึกสอน และปลดล็อกสนามดวลกับอันดับโลก</p>` : ""}
+        ${s.id === CASUAL_BOSS && !arenaOpen() ? `<p class="unlock-note">⚔️ ชนะบอสนี้เพื่อปลดล็อกสนามดวล (แบบธรรมดา)</p>` : ""}
+        ${s.id === RANKED_BOSS && !rankedOpen() ? `<p class="unlock-note">🎯 ชนะบอสนี้เพื่อปลดล็อกดวลแรงค์และอันดับโลก</p>` : ""}
       </div>
       <button class="btn" id="fight">สู้เลย! ⚔️</button>
       <button class="btn secondary" id="home">ยังก่อน</button></div>`;
@@ -1523,7 +1526,7 @@
       state.xp += gained;
       save();
       const nextSi = s.endless ? -1 : run.si + 1 < STAGES.length ? run.si + 1 : -1;
-      const arenaJustOpened = first && s.id === BASICS_BOSS;
+      const arenaJustOpened = first && s.id === CASUAL_BOSS, rankedJustOpened = first && s.id === RANKED_BOSS;
       const worldJustOpened = first && !s.endless && s.kind === "boss" && nextSi >= 0;
       const endlessJustOpened = first && !s.endless && nextSi === -1;
       const nextEndless = s.endless ? s.k + 1 : endlessJustOpened ? 0 : -1;
@@ -1536,9 +1539,10 @@
           <div class="big"><span data-count="${run.correct}">${run.correct}</span>/${n}</div>${levelUpHTML(lvBefore)}
           <p class="muted">+<b data-count="${gained}">${gained}</b> XP${run.xpMul > 1 ? ` (ด่านยาก x${run.xpMul})` : ""}${diff.xp > 1 ? ` (โบนัสระดับ${diff.name} x${diff.xp})` : ""}${run.diffIdx != null ? ` · ผ่านระดับ ${diff.icon} ${diff.name}` : ""}</p>
           ${fixedCount ? `<p class="muted">✍️ แก้ตัวคำที่พลาด ${new Set(run.qs.filter(q => q.retry).map(q => q.word.id)).size} คำจนถูกแล้ว</p>` : ""}</div>
-        ${arenaJustOpened ? `<div class="card unlock-card"><div class="unlock-ico">⚔️</div><h2>ปลดล็อกสนามดวล!</h2><p>ตอนนี้ไต่อันดับ จับคู่แข่ง และดวลกับเพื่อนได้แล้ว</p></div>` : ""}
+        ${arenaJustOpened ? `<div class="card unlock-card"><div class="unlock-ico">⚔️</div><h2>ปลดล็อกสนามดวล!</h2><p>ดวลแบบธรรมดากับผู้เล่นทุกคน และดวลกับเพื่อนได้แล้ว · ผ่านโลก 2 เพื่อปลดล็อกแรงค์</p></div>`
+          : rankedJustOpened ? `<div class="card unlock-card"><div class="unlock-ico">🎯</div><h2>ปลดล็อกดวลแรงค์!</h2><p>จับคู่กับคนแต้มใกล้กัน ไต่ลีกและอันดับโลกได้แล้ว</p></div>` : ""}
         ${worldJustOpened ? `<div class="card unlock-card"><div class="unlock-ico">${WORLDS[s.wi + 1].icon}</div><h3>ปลดล็อกโลกใหม่: ${esc(WORLDS[s.wi + 1].title)}</h3></div>` : ""}
-        ${arenaJustOpened ? `<button class="btn violet" id="toarena">ไปสนามดวล ⚔️</button>` : ""}
+        ${arenaJustOpened || rankedJustOpened ? `<button class="btn violet" id="toarena">ไปสนามดวล ⚔️</button>` : ""}
         ${endlessJustOpened ? `<div class="card unlock-card"><div class="unlock-ico">♾️</div><h2>จบครบ ${STAGES.length} ด่าน!</h2><p>เปิดเส้นทางไม่รู้จบแล้ว ทบทวนคำทั้งหมดต่อได้ไม่มีที่สิ้นสุด</p></div>` : ""}
         ${nextSi >= 0 ? `<button class="btn" id="nextst">ด่านต่อไป: ${esc(STAGES[nextSi].title)} ${STAGES[nextSi].icon}</button>` : ""}
         ${nextEndless >= 0 ? `<button class="btn violet" id="nexte">ต่อเลย: ${esc(endlessStage(nextEndless).title)} ${endlessStage(nextEndless).icon}</button>` : ""}
@@ -1669,7 +1673,7 @@
   const roomDiff = (mode, r) => mode === "casual" ? 0.3 : clamp(0.4 + (r - 1000) / 900, 0.4, 1);
   const duelPick = () => {
     const p = state.duelPick || {};
-    return { mode: MODES[p.mode] ? p.mode : "casual", format: FORMATS[p.format] ? p.format : "1v1" };
+    return { mode: MODES[p.mode] && (p.mode !== "ranked" || rankedOpen()) ? p.mode : "casual", format: FORMATS[p.format] ? p.format : "1v1" };
   };
 
   function renderArena() {
@@ -1690,7 +1694,10 @@
       </div>
       <div class="card duel-pick">
         <h3>🌐 ดวลออนไลน์กับผู้เล่นจริง</h3>
-        <div class="dmodes">${Object.entries(MODES).map(([k, m]) => `<button class="dmode dm-${k} ${pick.mode === k ? "on" : ""}" data-mode="${k}"><span class="dm-ico">${m.icon}</span><b>${m.name} <small>${m.en}</small></b><span>${m.desc}</span></button>`).join("")}</div>
+        <div class="dmodes">${Object.entries(MODES).map(([k, m]) => {
+          const locked = k === "ranked" && !rankedOpen();
+          return `<button class="dmode dm-${k} ${pick.mode === k ? "on" : ""} ${locked ? "locked" : ""}" data-mode="${k}"><span class="dm-ico">${locked ? "🔒" : m.icon}</span><b>${m.name} <small>${m.en}</small></b><span>${locked ? `ผ่านโลก 2 (รวมบอส) เพื่อปลดล็อก · ตอนนี้ ${worldProgress(1).join("/")} ด่าน` : m.desc}</span></button>`;
+        }).join("")}</div>
         <div class="dformats">${Object.entries(FORMATS).map(([k, f]) => `<button class="dformat ${pick.format === k ? "on" : ""}" data-format="${k}"><span>${f.icon}</span><b>${f.name}</b><small>${f.desc}</small></button>`).join("")}</div>
         <p class="muted" id="pickinfo"></p>
         <button class="btn violet" id="findroom">ค้นหาคู่แข่ง 🔎</button>
@@ -1711,7 +1718,10 @@
         + (online() ? "" : `<br>⚠️ ยังไม่ได้เชื่อมต่อเซิร์ฟเวอร์ ตอนนี้จะได้ดวล 1 ต่อ 1 กับบอทฝึกซ้อมแทน`);
     };
     const setPick = (k, v) => { state.duelPick = { ...duelPick(), [k]: v }; save(); app.querySelectorAll(`[data-${k}]`).forEach(b => b.classList.toggle("on", b.dataset[k] === v)); info(); };
-    app.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setPick("mode", b.dataset.mode));
+    app.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
+      if (b.dataset.mode === "ranked" && !rankedOpen()) { bump(b, "nope"); return banner("🔒 ผ่านโลก 2 ก่อนนะ แล้วดวลแรงค์ได้เลย", "", 1600); }
+      setPick("mode", b.dataset.mode);
+    });
     app.querySelectorAll("[data-format]").forEach(b => b.onclick = () => setPick("format", b.dataset.format));
     info();
     $("findroom").onclick = () => { const p = duelPick(); go(findDuel, p.mode, p.format); };
@@ -1725,6 +1735,7 @@
   const online = () => !!(window.Online && Online.enabled && Online.user);
   function findDuel(mode, format) {
     if (!guardArena()) return;
+    if (mode === "ranked" && !rankedOpen()) mode = "casual";
     if (online()) return renderRoomSearch(mode || duelPick().mode, format || duelPick().format);
     renderMatchmaking();
   }

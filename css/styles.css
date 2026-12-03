@@ -801,3 +801,4 @@ html.calm .tile.in, html.calm .build-line.wrong { animation: none; }
 .welcome .logo.big span { display: inline-block; font-size: 15px; }
 .welcome .hero { margin-bottom: 14px; }
 .welcome .btn + .btn { margin-top: 8px; }
+.dmode.locked { opacity: .6; filter: grayscale(.6); border-style: dashed; }
