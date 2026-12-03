@@ -1,0 +1,5 @@
+:HL["/mochi-game/_next/static/chunks/1f4wv5b9e_gwa.css","style"]
+3:[["children",{"s":"__PAGE__","h":160}]]
+2:[["children",{"s":{"n":"slug","t":"d","k":"guess","s":[]},"h":131168,"c":"$Q3"}]]
+1:[["children",{"s":"words","h":262240,"c":"$Q2"}]]
+0:{"b":"hKY6uM9ajMnGgYOzsztE6","t":{"t":{"s":"","h":262224,"c":"$Q1"}}}
