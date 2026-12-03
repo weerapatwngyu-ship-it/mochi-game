@@ -1041,7 +1041,12 @@
       <div class="row acc-row"><input id="accname" class="typebox small" maxlength="20" placeholder="ชื่อของคุณ">
         <select id="acccc" class="typebox small cc-select">${FLAGS.map(f => `<option value="${f}">${f}</option>`).join("")}</select></div>
       <button class="btn secondary" id="accsave">บันทึกชื่อ</button>
-      ${guest ? `<p class="muted" style="margin-top:12px">ผูกอีเมลไว้ ความคืบหน้าจะไม่หาย และเล่นต่อในเครื่องอื่นได้</p>
+      ${guest && state.pendingEmail ? `<div class="pending-email">
+          <p>📧 ส่งอีเมลยืนยันไปที่ <b>${esc(state.pendingEmail)}</b> แล้ว</p>
+          <p class="muted">เปิดอีเมล กดปุ่ม <b>Confirm</b> ในอีเมล แล้วกลับมากดปุ่มนี้</p>
+          <button class="btn" id="accdone">✅ ยืนยันในอีเมลแล้ว</button>
+          <p class="center"><button class="back" id="acccancel" style="font-size:13px">ใช้อีเมลอื่น / ส่งใหม่</button></p></div>`
+      : guest ? `<p class="muted" style="margin-top:12px">ผูกอีเมลไว้ ความคืบหน้าจะไม่หาย และเล่นต่อในเครื่องอื่นได้</p>
         <input id="accemail" class="typebox small" type="email" autocomplete="email" placeholder="อีเมลของคุณ">
         <button class="btn" id="acclink">ผูกอีเมลกับบัญชีนี้</button>
         <p class="center"><button class="back" id="acclogin" style="font-size:13px">มีบัญชีในเครื่องอื่นแล้ว? ล็อกอินด้วยอีเมล</button></p>`
@@ -1049,6 +1054,20 @@
       <p class="muted" id="accmsg"></p>
     </div>`;
   }
+  // Waiting for the player to press "Confirm" in the email: check on return to the app and every few seconds
+  async function checkLinked(byButton = false) {
+    if (!window.Online || !Online.user || !state.pendingEmail) return;
+    const u = await Online.refreshUser().catch(() => null);
+    if (u && !u.is_anonymous && u.email) {
+      delete state.pendingEmail; save();
+      if (screen === "home") go(renderHome);
+      banner("✅ ผูกอีเมลสำเร็จ!", "", 1600);
+    } else if (byButton) {
+      const b = $("accdone"); if (b) { b.disabled = false; b.textContent = "✅ ยืนยันในอีเมลแล้ว"; }
+      const m = $("accmsg"); if (m) m.textContent = "ยังไม่พบการยืนยัน · กดปุ่ม Confirm ในอีเมลก่อน (ดูในโฟลเดอร์สแปมด้วย)";
+    }
+  }
+  setInterval(() => { if (state.pendingEmail && screen === "home" && document.visibilityState === "visible") checkLinked(); }, 5000);
   function bindAccountCard() {
     if (!window.Online || !Online.enabled || !Online.user) return;
     const msg = t => { const m = $("accmsg"); if (m) m.textContent = t; };
@@ -1061,8 +1080,15 @@
     const email = () => ($("accemail") ? $("accemail").value.trim() : "");
     if ($("acclink")) $("acclink").onclick = async () => {
       if (!/^\S+@\S+\.\S+$/.test(email())) return msg("อีเมลไม่ถูกต้อง");
-      try { await Online.linkEmail(email()); msg("ส่งลิงก์ยืนยันไปที่อีเมลแล้ว เปิดอีเมลแล้วกดลิงก์เพื่อยืนยัน"); } catch (e) { msg("ไม่สำเร็จ: " + e.message); }
+      try { await Online.linkEmail(email()); state.pendingEmail = email(); save(); go(renderHome); }
+      catch (e) { msg(/already|registered|exists/i.test(e.message) ? "อีเมลนี้มีบัญชีอยู่แล้ว · กด \"ล็อกอินด้วยอีเมล\" ด้านล่างแทน" : "ไม่สำเร็จ: " + e.message); }
     };
+    // "I've confirmed": ask the server for a fresh token, which carries the confirmed email
+    if ($("accdone")) $("accdone").onclick = async () => {
+      $("accdone").disabled = true; $("accdone").textContent = "กำลังตรวจสอบ…";
+      await checkLinked(true);
+    };
+    if ($("acccancel")) $("acccancel").onclick = () => { delete state.pendingEmail; save(); go(renderHome); };
     if ($("acclogin")) $("acclogin").onclick = async () => {
       if (!/^\S+@\S+\.\S+$/.test(email())) return msg("ใส่อีเมลที่เคยผูกไว้ในช่องด้านบนก่อน");
       try { await Online.loginEmail(email()); msg("ส่งลิงก์ล็อกอินแล้ว เปิดลิงก์จากอีเมลในเครื่องนี้"); } catch (e) { msg("ไม่สำเร็จ: " + e.message); }
@@ -2234,6 +2260,7 @@
     let lastUid = null;
     Online.onAuth(u => {
       checkOwner(u);
+      if (u && !u.is_anonymous && state.pendingEmail) { delete state.pendingEmail; save(); }
       const uid = u ? u.id : null;
       if (uid !== lastUid) { lastUid = uid; if (screen === "home") go(renderHome); }
     });
@@ -2257,6 +2284,7 @@
     document.addEventListener("visibilitychange", async () => {
       if (!Online.user) return;
       if (document.visibilityState === "hidden") { if (Online.savePending) Online.pushSave(state, true); return; }
+      if (state.pendingEmail) checkLinked();
       if (screen !== "home" || Online.savePending) return;
       try {
         const cloud = await Online.loadSave();
