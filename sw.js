@@ -1,6 +1,6 @@
 // Service worker: lets the installed app open and play offline.
 // Bump VERSION whenever you change any game file, so phones fetch the new version.
-const VERSION = "mochi-v26";
+const VERSION = "mochi-v27";
 const FILES = [
   "./", "index.html", "manifest.webmanifest",
   "css/styles.css", "js/app.js", "js/mascot.js", "js/config.js", "js/online.js",
