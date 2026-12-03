@@ -9,6 +9,7 @@
     regenMs: 30 * 60 * 1000,   // 1 life every 30 minutes
     passRate: 0.8,             // pass a stage test at 80%
     bossQuestions: 12,         // boss = mixed test of the whole world
+    sentenceQuestions: 6,      // sentence-building stage before each boss (world 3+)
     hintAfterFails: 2,         // offer hint mode after this many fails on a stage
     reviewQuestions: 5,        // review-for-life: questions asked
     reviewNeed: 4,             // ...and correct answers needed to earn 1 life
@@ -55,6 +56,7 @@
     return { ...wd, stages, tutorial: !!wd.tutorial, hue: wd.hue ?? (wi * 47) % 360 };
   });
   const STAGES = [], ALL = [];
+  const SENT = window.SENTENCES || {}, SENTENCE_FROM_WORLD = 2;
   WORLDS.forEach((wd, wi) => {
     const worldWords = [];
     wd.stages.forEach(s => {
@@ -62,6 +64,9 @@
       const words = s.words.map(w => { const o = { ...w, id: s.id + ":" + w.w, si, wi }; ALL.push(o); worldWords.push(o); return o; });
       STAGES.push({ id: s.id, title: s.title, icon: s.icon, wi, kind: "lesson", words });
     });
+    // from world 3 on: a sentence-building stage just before the boss (packs/sentences.js)
+    const sentWords = wi >= SENTENCE_FROM_WORLD ? worldWords.filter(w => SENT[w.w] && w.ex) : [];
+    if (sentWords.length >= 3) STAGES.push({ id: wd.id + "-sent", title: "แต่งประโยค", icon: "✍️", wi, kind: "sentence", words: sentWords });
     STAGES.push({ id: wd.id + "-boss", title: wd.boss.title, icon: wd.boss.icon, wi, kind: "boss", words: worldWords });
   });
   // Position of every stage inside its world, used by the difficulty curve
@@ -69,7 +74,7 @@
     const inWorld = STAGES.filter(x => x.wi === st.wi);
     st.k = inWorld.indexOf(st); st.n = inWorld.length;
     // breathers: the first stage after a boss, and every 4th stage — the curve dips there on purpose
-    st.breather = st.kind !== "boss" && ((st.k === 0 && st.wi > 0) || st.k % 4 === 3);
+    st.breather = st.kind === "lesson" && ((st.k === 0 && st.wi > 0) || st.k % 4 === 3);
   });
   const byId = Object.fromEntries(ALL.map(w => [w.id, w]));
 
@@ -96,6 +101,19 @@
     w.ja = ja; w.kana = kana; w.ro = ro;
   });
   if (missingJa) console.warn("words without Japanese:", missingJa);
+  // Sentence tiles: "text:reading text:reading | ..." -> [{ t, r }]
+  // Chinese: every tile has pinyin, and pinyin may contain spaces ("十点:shí diǎn"), so a bare word continues the reading.
+  const tilesOf = (s, pinyin) => (s || "").trim().split(/\s+/).filter(Boolean).reduce((out, x) => {
+    const k = x.indexOf(":");
+    if (k < 0 && pinyin && out.length) out[out.length - 1].r += " " + x;
+    else out.push(k < 0 ? { t: x, r: "" } : { t: x.slice(0, k), r: x.slice(k + 1) });
+    return out;
+  }, []);
+  ALL.forEach(w => {
+    if (!SENT[w.w]) return;
+    const [zh, ja] = SENT[w.w].split("|");
+    w.sent = { zh: tilesOf(zh, true), ja: tilesOf(ja, false) };
+  });
   // Recorded audio for Chinese / Japanese (audio/zh/<name>.m4a, audio/ja/<name>.m4a, made by tools/make-voice.ps1),
   // so players hear these words without installing voices on their phone. Same file-name rule as the tool.
   const audioName = s => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -512,7 +530,7 @@
     app.innerHTML = `
       <div class="intro ${boss ? "boss" : ""}" id="intro">
         <div class="intro-rays"></div>
-        <div class="intro-kicker">${boss ? "⚠️ บอสมาแล้ว!" : s.endless ? "♾️ เส้นทางไม่รู้จบ" : "เริ่มด่าน"}</div>
+        <div class="intro-kicker">${boss ? "⚠️ บอสมาแล้ว!" : s.endless ? "♾️ เส้นทางไม่รู้จบ" : s.kind === "sentence" ? "ฝึกแต่งประโยคก่อนเจอบอส!" : "เริ่มด่าน"}</div>
         <div class="intro-ico">${s.icon}</div>
         <h1 class="intro-title">${esc(s.title)}</h1>
         <div class="intro-sub">${run.base} ข้อ · ต้องถูก ${run.need} ข้อ${run.hint ? " · 💡 โหมดใบ้" : ""}</div>
@@ -680,8 +698,32 @@
     return [...shuffle([...Array(nM).fill("meaning"), ...Array(nL).fill("listen"), ...Array(nR).fill("reverse")]), ...Array(nT).fill("type")].slice(0, n);
   }
 
+  // ---------- Sentence building: tap the word tiles into the right order ----------
+  // English tiles come from the word's own example sentence; Chinese / Japanese from packs/sentences.js.
+  function sentTiles(w) {
+    if (isZh()) return (w.sent && w.sent.zh) || [];
+    if (isJa()) return (w.sent && w.sent.ja) || [];
+    return w.ex.split(/\s+/).map(x => ({ t: x.replace(/[.,!?]+$/g, ""), r: "" })).filter(x => x.t);
+  }
+  const hasSent = w => sentTiles(w).length >= 2;
+  const sentText = w => isZh() ? sentTiles(w).map(x => x.t).join("") + (/吗$|呢$/.test(sentTiles(w).map(x => x.t).join("")) ? "？" : "。")
+    : isJa() ? sentTiles(w).map(x => x.t).join("") + (/か$/.test(sentTiles(w).map(x => x.t).join("")) ? "？" : "。") : w.ex;
+  // t = stage difficulty: harder stages add look-alike extra tiles that don't belong; hint mode places the first tile for you
+  function buildSentQ(w, t, hint = false) {
+    const tiles = sentTiles(w);
+    const answerSet = new Set(tiles.map(x => x.t));
+    const nExtra = hint ? 0 : t >= 0.6 ? 2 : t >= 0.4 ? 1 : 0;
+    const others = shuffle(ALL.filter(o => o !== w && o.wi === w.wi && hasSent(o)).flatMap(sentTiles)).filter(x => !answerSet.has(x.t));
+    const extras = [];
+    for (const x of others) { if (extras.length >= nExtra) break; if (!extras.some(e => e.t === x.t)) extras.push(x); }
+    let pool = shuffle([...tiles, ...extras]);
+    for (let k = 0; k < 5 && pool.map(x => x.t).join(" ") === tiles.map(x => x.t).join(" "); k++) pool = shuffle(pool);
+    return { word: w, type: "build", hint, tiles, pool, answer: tiles.map(x => x.t).join(" "), given: hint ? 1 : 0, showPy: hint || t < 0.5 };
+  }
+
   // Countdown length per question: typing gets longer than choosing; easier stages get more time.
   function secondsFor(q, t = 0.5) {
+    if (q.type === "build") return Math.round((14 + 4 * q.tiles.length) * (1.3 - 0.5 * clamp(t, 0, 1)));
     const base = q.type === "type" ? 25 : q.type === "listen" ? 18 : 15;
     return Math.round(base * (1.3 - 0.5 * clamp(t, 0, 1)));
   }
@@ -694,9 +736,15 @@
     if (q.type === "reverse") head = `<div class="prompt">${langTag} เลือกคำภาษา${L.short}ของ</div><div class="qword">${esc(w.m)}</div>`;
     if (q.type === "listen") head = `<div class="prompt">${langTag} ฟังแล้วเลือกคำที่ได้ยิน</div><div class="row" style="margin:8px 0 16px"><button class="speak" style="width:72px;height:72px;font-size:32px" data-say="${esc(T(w))}" aria-label="ฟังอีกครั้ง">🔊</button><span class="muted">กดเพื่อฟังอีกครั้ง</span></div>`;
     if (q.type === "type") head = `<div class="prompt">${langTag} พิมพ์คำภาษา${L.short}ของ</div><div class="qword">${esc(w.m)}</div>`;
+    if (q.type === "build") head = `<div class="prompt">${langTag} ✍️ เรียงคำเป็นประโยคภาษา${L.short}</div><div class="qword qsent">${esc(w.exm)}</div>`;
     const tags = (trap ? `<div class="trap">⚠️ กับดัก: คำที่เคยพลาด</div> ` : "") + (q.hint ? `<div class="hint">💡 โหมดใบ้</div>` : "");
     let body;
-    if (q.type === "type") {
+    if (q.type === "build") {
+      const tileHTML = (x, i) => `<button class="tile" data-i="${i}"><span>${esc(x.t)}</span>${q.showPy && x.r ? `<small class="py">${esc(x.r)}</small>` : ""}</button>`;
+      body = `<div class="build-line" id="bline" aria-label="ประโยคของคุณ"><span class="bl-ph">แตะคำด้านล่างตามลำดับ</span></div>
+        <div class="tiles" id="bpool">${q.pool.map(tileHTML).join("")}</div>
+        <button class="btn confirm" id="confirm" disabled>เรียงคำให้ครบก่อน</button>`;
+    } else if (q.type === "type") {
       const key = isZh() ? stripPy(w.py || "") : isJa() ? (w.ro || "") : T(w);
       const hintText = q.typeHint ? `<p class="muted">💡 ขึ้นต้นด้วย “${esc(key[0] || "")}” · ${key.length} ตัวอักษร${isZh() ? " (พินอิน)" : isJa() ? ` (โรมาจิ) · อ่านว่า ${esc(w.kana || "")}` : ""}</p>` : "";
       const ph = isZh() ? "พิมพ์พินอิน (ไม่ต้องใส่วรรณยุกต์) หรือตัวจีน แล้วกด Enter"
@@ -724,10 +772,51 @@
       const tm = root.querySelector("#qtimer"); if (tm) tm.classList.add("stopped");
       if (navigator.vibrate) navigator.vibrate(correct ? 25 : [60, 40, 60]); // phones: short buzz = right, double buzz = wrong
       correct ? SFX.correct() : info.timeout ? SFX.timeout() : SFX.wrong();
+      if (q.type === "build" && !isZh() && !isJa()) setTimeout(() => speak(q.word.ex), 350);  // hear the whole sentence
       onAnswer(correct, info);
     };
     let submitNow; // (fromTimeout) => true if an answer was produced
-    if (q.type === "type") {
+    if (q.type === "build") {
+      const line = root.querySelector("#bline"), poolEl = root.querySelector("#bpool"), confirmBtn = root.querySelector("#confirm");
+      const placed = [];  // indexes into q.pool, in the order tapped
+      const need = q.tiles.length;
+      const draw = () => {
+        line.innerHTML = placed.length ? placed.map((i, k) => `<button class="tile in ${k < q.given ? "fixed" : ""}" data-k="${k}"><span>${esc(q.pool[i].t)}</span>${q.showPy && q.pool[i].r ? `<small class="py">${esc(q.pool[i].r)}</small>` : ""}</button>`).join("")
+          : `<span class="bl-ph">แตะคำด้านล่างตามลำดับ</span>`;
+        poolEl.querySelectorAll(".tile").forEach(b => b.classList.toggle("used", placed.includes(+b.dataset.i)));
+        const full = placed.length >= need;
+        confirmBtn.disabled = !placed.length || done;
+        if (!done) confirmBtn.innerHTML = full ? `ตรวจคำตอบ ✓ <kbd>Enter</kbd>` : `เรียงแล้ว ${placed.length}/${need} คำ`;
+        line.querySelectorAll(".tile.in").forEach(b => b.onclick = () => { const k = +b.dataset.k; if (done || k < q.given) return; placed.splice(k, 1); draw(); });
+      };
+      const add = i => { if (done || placed.includes(i)) return; placed.push(i); SFX.tick && SFX.tick(); draw(); };
+      poolEl.querySelectorAll(".tile").forEach(b => b.onclick = () => add(+b.dataset.i));
+      // hint mode: the first word is already in place
+      for (let k = 0; k < q.given; k++) placed.push(q.pool.findIndex((x, i) => x.t === q.tiles[k].t && !placed.includes(i)));
+      draw();
+      submitNow = fromTimeout => {
+        if (done) return false;
+        if (!placed.length) {
+          if (!fromTimeout) return false;
+          line.classList.add("wrong"); confirmBtn.disabled = true; confirmBtn.textContent = "⏰ หมดเวลา";
+          root.querySelector("#bpool").insertAdjacentHTML("afterend", `<div class="build-answer">เฉลย: <b>${esc(sentText(q.word))}</b></div>`);
+          finish(false, { timeout: true }); return true;
+        }
+        const ok = placed.map(i => q.pool[i].t).join(" ") === q.answer;
+        line.classList.add(ok ? "right" : "wrong");
+        poolEl.querySelectorAll(".tile").forEach(b => b.disabled = true);
+        confirmBtn.disabled = true; confirmBtn.textContent = ok ? "ถูกต้อง ✓" : "ยังไม่ถูก";
+        if (!ok) poolEl.insertAdjacentHTML("afterend", `<div class="build-answer">เฉลย: <b>${esc(sentText(q.word))}</b></div>`);
+        finish(ok, { timeout: !!fromTimeout }); return true;
+      };
+      confirmBtn.onclick = () => submitNow(false);
+      onKeys(e => {
+        if (done) return;
+        if (e.key === "Backspace" && placed.length > q.given) { e.preventDefault(); placed.pop(); draw(); }
+        else if (e.key === "Enter" && placed.length) { e.preventDefault(); submitNow(false); }
+        else if (/^[1-9]$/.test(e.key)) { const free = [...poolEl.querySelectorAll(".tile:not(.used)")][+e.key - 1]; if (free) add(+free.dataset.i); }
+      });
+    } else if (q.type === "type") {
       const inp = root.querySelector("#typein"), btn = root.querySelector("#typego");
       inp.focus();
       submitNow = fromTimeout => {
@@ -997,7 +1086,8 @@
   function renderHome() {
     screen = "home";
     tickLives();
-    const current = STAGES.findIndex((s, i) => unlocked(i) && !state.passed[s.id]);
+    // (a sentence stage added to a world whose boss is already beaten stays optional)
+    const current = STAGES.findIndex((s, i) => unlocked(i) && !state.passed[s.id] && !(s.kind === "sentence" && state.passed[WORLDS[s.wi].id + "-boss"]));
     const canReview = state.lives < RULES.maxLives && learnedWords().length >= 4;
     const [bd, bn] = basicsProgress();
     const msg = state.lives === 0 ? "ชีวิตหมดแล้ว! ทบทวนคำเพื่อแลกชีวิต หรือรอสักพักนะ"
@@ -1051,7 +1141,7 @@
     app.querySelectorAll(".node[data-si]").forEach(nd => nd.onclick = () => {
       const i = +nd.dataset.si;
       if (!unlocked(i)) return bump(nd, "nope");
-      STAGES[i].kind === "boss" ? go(renderBossIntro, i) : go(renderLesson, i, 0);
+      openStage(i);
     });
     app.querySelectorAll(".node[data-ek]").forEach(nd => nd.onclick = () => {
       const k = +nd.dataset.ek;
@@ -1079,6 +1169,12 @@
     $("jumpcur").onclick = jumpCur;
     // the long map opens where the player is
     if (current !== 0 || state.words[ALL[0].id]) setTimeout(jumpCur, 450);
+  }
+
+  // A stage on the map: boss -> boss card, sentence building -> straight into the test, lesson -> word cards first
+  function openStage(i) {
+    const k = STAGES[i].kind;
+    k === "boss" ? go(renderBossIntro, i) : k === "sentence" ? go(startTest, i, false) : go(renderLesson, i, 0);
   }
 
   // ---------- Lesson (teach) ----------
@@ -1158,7 +1254,9 @@
     if (state.lives <= 0 && diff.costsLife) return go(renderNoLives);
     const p = paramsOf(s);
     let qs;
-    if (isTutorial(s) || boss) {
+    if (s.kind === "sentence") {
+      qs = shuffle(s.words.filter(hasSent)).slice(0, RULES.sentenceQuestions).map(w => buildSentQ(w, p.t, hint));
+    } else if (isTutorial(s) || boss) {
       const words = shuffle(s.words.filter(hasForm)).slice(0, boss ? RULES.bossQuestions : s.words.length);
       const types = typesFor(words.length, p);
       qs = words.map((w, i) => buildQ(w, types[i], hint, p.removeWrong, p));
@@ -1212,6 +1310,7 @@
     const id = q.word.id;
     run.attempts[id] = (run.attempts[id] || 0) + 1;
     if (run.attempts[id] > 3) return;
+    if (q.type === "build") return run.qs.push(Object.assign(buildSentQ(q.word, 0, run.attempts[id] > 1), { retry: true }));
     const type = q.type === "reverse" ? "meaning" : "reverse";
     run.qs.push(Object.assign(buildQ(q.word, type, false, run.attempts[id] > 1 ? 2 : 1), { retry: true }));
   }
@@ -1281,9 +1380,13 @@
         mascotSay(sayEl, ok ? `${pick(cheer)} (${run.correct} ถูก)` : pick(comfort), m);
       }
       const w = q.word;
+      const verdict = ok ? (q.retry ? "แก้ตัวสำเร็จ!" : "ถูกต้อง!") : info.timeout ? "⏰ หมดเวลา" : "ยังไม่ถูก";
       $("fb").innerHTML = `
-        <div class="feedback ${ok ? "good" : "bad"}">${ok ? (q.retry ? "แก้ตัวสำเร็จ!" : "ถูกต้อง!") : info.timeout ? "⏰ หมดเวลา" : "ยังไม่ถูก"} · <b>${disp(w)}</b> = ${esc(w.m)}${formsLine(w)}<br><span style="font-weight:400">${esc(w.ex)} — ${esc(w.exm)}</span>${!ok && run.correction && (run.attempts[w.id] || 0) <= 3 ? `<br><span class="fb-note">✍️ คำนี้จะกลับมาให้แก้ตัวท้ายด่าน</span>` : ""}</div>
+        <div class="feedback ${ok ? "good" : "bad"}">${q.type === "build"
+          ? `${verdict}<div class="fb-sent"><button class="speak" data-say="${esc(sentText(w))}" aria-label="ฟังประโยค">🔊</button><b>${esc(sentText(w))}</b></div><span style="font-weight:400">${esc(w.exm)}</span><br><span class="muted" style="font-weight:400">คำสำคัญ: ${esc(T(w))}${reading(w) ? ` (${esc(reading(w))})` : ""} = ${esc(w.m)}</span>`
+          : `${verdict} · <b>${disp(w)}</b> = ${esc(w.m)}${formsLine(w)}<br><span style="font-weight:400">${esc(w.ex)} — ${esc(w.exm)}</span>`}${!ok && run.correction && (run.attempts[w.id] || 0) <= 3 ? `<br><span class="fb-note">✍️ คำนี้จะกลับมาให้แก้ตัวท้ายด่าน</span>` : ""}</div>
         <div style="height:12px"></div><button class="btn" id="nx">${run.i === n - 1 ? "ดูผล" : "ถัดไป"} <kbd>Enter</kbd></button>`;
+      $("fb").querySelectorAll(".fb-sent [data-say]").forEach(b => b.onclick = () => speak(b.dataset.say));
       const nx = $("nx");
       setTimeout(() => nx.focus(), 50);
       nx.onclick = () => { run.i++; run.i < n ? go(renderTestQ, run) : go(renderTestResult, run); };
@@ -1331,7 +1434,7 @@
         ${nextEndless >= 0 ? `<button class="btn violet" id="nexte">ต่อเลย: ${esc(endlessStage(nextEndless).title)} ${endlessStage(nextEndless).icon}</button>` : ""}
         <button class="btn secondary" id="home">กลับแผนที่</button></div>`;
       app.innerHTML = hud() + body;
-      if (nextSi >= 0) $("nextst").onclick = () => STAGES[nextSi].kind === "boss" ? go(renderBossIntro, nextSi) : go(renderLesson, nextSi, 0);
+      if (nextSi >= 0) $("nextst").onclick = () => openStage(nextSi);
       if (nextEndless >= 0) $("nexte").onclick = () => go(startEndless, nextEndless, false);
       if ($("toarena")) $("toarena").onclick = () => go(renderArena);
       animateResult();

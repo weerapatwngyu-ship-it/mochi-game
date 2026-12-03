@@ -714,3 +714,22 @@ html.calm .confetti, html.calm .fx-burst, html.calm .fx-edge { display: none; }
 .toggle { display: inline-flex; align-items: center; gap: 8px; border: 2px solid var(--line); background: #eee8f8; border-radius: 999px; padding: 3px 12px 3px 3px; font-weight: 800; color: var(--muted); }
 .toggle i { width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2); transition: transform .2s; }
 .toggle.on { background: var(--good); border-color: var(--good); color: #fff; flex-direction: row-reverse; padding: 3px 3px 3px 12px; }
+
+/* ---------- Sentence building (แต่งประโยค) ---------- */
+.qword.qsent { font-size: 22px; line-height: 1.4; }
+.build-line { min-height: 62px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px; margin: 6px 0 14px; border: 2px dashed var(--line); border-radius: 16px; background: #faf8ff; transition: border-color .2s, background .2s; }
+.build-line.right { border: 2px solid var(--good); background: #effbf4; }
+.build-line.wrong { border: 2px solid var(--bad); background: #fff0f2; animation: shake .35s; }
+.bl-ph { color: var(--muted); font-size: 14px; padding-left: 4px; }
+.tiles { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 14px; }
+.tile { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-height: 44px; padding: 6px 14px; border: 2px solid var(--line); border-bottom-width: 4px; border-radius: 12px; background: var(--card); color: var(--ink); font-weight: 800; font-size: 18px; line-height: 1.2; transition: transform .08s, opacity .15s; }
+.tile:active { transform: translateY(2px); }
+.tile small.py { font-size: 11px; font-weight: 600; color: var(--muted); }
+.tile.used { opacity: .25; pointer-events: none; }
+.tile.in { border-color: #c9b8ff; background: #f3eeff; animation: tilein .18s ease-out; }
+.tile.in.fixed { border-color: var(--good); background: #effbf4; }
+@keyframes tilein { from { transform: scale(.7); opacity: 0; } }
+.build-answer { margin: -4px 0 12px; padding: 10px 12px; border-radius: 12px; background: #effbf4; border: 2px solid var(--good); font-size: 16px; }
+.fb-sent { display: flex; align-items: center; gap: 10px; margin: 6px 0 4px; font-size: 18px; }
+.fb-sent .speak { width: 40px; height: 40px; font-size: 18px; flex: none; }
+html.calm .tile.in, html.calm .build-line.wrong { animation: none; }
