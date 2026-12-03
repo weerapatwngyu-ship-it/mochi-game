@@ -363,7 +363,7 @@
     Mascot.talk(mascotRoot || talker(), parts.length * 38 + 200);
     bubble._typing = setInterval(() => {
       if (!bubble.isConnected || i >= parts.length) { clearInterval(bubble._typing); bubble.classList.remove("typing"); return; }
-      bubble.textContent += parts[i++];
+      bubble.appendChild(document.createTextNode(parts[i++]));
     }, 38);
   }
 
