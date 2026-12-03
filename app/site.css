@@ -116,3 +116,19 @@ body:has(.site) { margin: 0; background: #fff8ef; }
   .site .brand span { display: none; }
   .site .lead { font-size: 16px; }
 }
+
+/* vocabulary tables (topic and language pages) */
+.site .vocab { width: 100%; border-collapse: collapse; background: #fff; border: 2px solid var(--line); border-radius: 14px; overflow: hidden; }
+.site .vocab th { text-align: left; font-size: 13px; color: var(--muted); background: #faf8ff; padding: 8px 12px; }
+.site .vocab td { padding: 8px 12px; border-top: 1px solid var(--line); vertical-align: middle; }
+.site .vocab td a { text-decoration: none; font-weight: 700; }
+.site .vocab .speak { width: 28px; height: 28px; }
+.site .vocab .speak svg { width: 14px; height: 14px; }
+.site .world h2 a { color: var(--ink); text-decoration: none; }
+.site .prose h2 { font-size: 20px; margin-top: 28px; }
+.site .prose li { margin: 4px 0; }
+.site hr { border: 0; border-top: 2px solid var(--line); margin: 28px 0; }
+@media (max-width: 640px) {
+  .site .vocab { font-size: 14px; }
+  .site .vocab th, .site .vocab td { padding: 6px 8px; }
+}

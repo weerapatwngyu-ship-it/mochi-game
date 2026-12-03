@@ -9,6 +9,9 @@
 | `/` | หน้าแรก (SEO) — `app/page.tsx` |
 | `/words` | คลังคำศัพท์ทั้งหมด — `app/words/page.tsx` |
 | `/words/<คำ>` | หน้าคำศัพท์ 1 หน้าต่อ 1 คำ (สร้างเป็น HTML ตอน build) — `app/words/[slug]/page.tsx` |
+| `/topics/<w1..w27>` | คำศัพท์แยกตามหมวด 27 หมวด — `app/topics/[id]/page.tsx` |
+| `/english`, `/chinese`, `/japanese` | คำศัพท์แยกตามภาษา — `components/LangPage.tsx`, `lib/langs.ts` |
+| `/privacy` | นโยบายความเป็นส่วนตัว — `app/privacy/page.tsx` |
 | `/play` | ตัวเกม — `app/play/` โหลดเกมเดิมจาก `public/js/app.js` |
 | `/sitemap.xml`, `/robots.txt` | สำหรับ Google — `app/sitemap.ts`, `app/robots.ts` |
 

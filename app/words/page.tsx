@@ -26,7 +26,7 @@ export default function WordsIndex() {
         </nav>
         {worlds.map(wd => (
           <section key={wd.id} id={wd.id} className="world">
-            <h2>{wd.icon} โลก {wd.index + 1}: {wd.title}</h2>
+            <h2><Link href={`/topics/${wd.id}`}>{wd.icon} โลก {wd.index + 1}: {wd.title}</Link></h2>
             {wd.stages.map(st => (
               <div key={st.id} className="stage">
                 <h3>{st.icon} {st.title}</h3>

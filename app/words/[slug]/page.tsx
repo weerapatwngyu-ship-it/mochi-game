@@ -52,7 +52,7 @@ export default async function WordPage({ params }: Props) {
       <main className="wrap narrow">
         <nav className="crumbs">
           <Link href="/">หน้าแรก</Link> › <Link href="/words">คลังคำศัพท์</Link> ›{" "}
-          <Link href={`/words#${w.world.id}`}>{w.world.title}</Link> › {w.w}
+          <Link href={`/topics/${w.world.id}`}>{w.world.title}</Link> › {w.w}
         </nav>
 
         <article className="card word-card">

@@ -58,6 +58,15 @@ export default function Home() {
         </section>
 
         <section>
+          <h2 className="section-title">เลือกภาษาที่อยากเรียน</h2>
+          <ul className="world-list">
+            <li><Link href="/english"><span className="wicon">🇺🇸</span><span>คำศัพท์ภาษาอังกฤษ</span><small>US / UK</small></Link></li>
+            <li><Link href="/chinese"><span className="wicon">🇨🇳</span><span>คำศัพท์ภาษาจีน</span><small>พร้อมพินอิน</small></Link></li>
+            <li><Link href="/japanese"><span className="wicon">🇯🇵</span><span>คำศัพท์ภาษาญี่ปุ่น</span><small>พร้อมคานะ</small></Link></li>
+          </ul>
+        </section>
+
+        <section>
           <h2 className="section-title">ตัวอย่างคำศัพท์</h2>
           <ul className="word-grid">
             {featured.map(w => (
@@ -73,11 +82,11 @@ export default function Home() {
         </section>
 
         <section>
-          <h2 className="section-title">โลกในเกม</h2>
+          <h2 className="section-title">คำศัพท์แยกตามหมวด</h2>
           <ul className="world-list">
             {worlds.map(wd => (
               <li key={wd.id}>
-                <Link href={`/words#${wd.id}`}>
+                <Link href={`/topics/${wd.id}`}>
                   <span className="wicon">{wd.icon}</span>
                   <span>โลก {wd.index + 1}: {wd.title}</span>
                   <small>{wd.stages.reduce((n, s) => n + s.words.length, 0)} คำ</small>
