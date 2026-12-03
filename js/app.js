@@ -1041,6 +1041,7 @@
       <div class="row acc-row"><input id="accname" class="typebox small" maxlength="20" placeholder="ชื่อของคุณ">
         <select id="acccc" class="typebox small cc-select">${FLAGS.map(f => `<option value="${f}">${f}</option>`).join("")}</select></div>
       <button class="btn secondary" id="accsave">บันทึกชื่อ</button>
+      ${guest ? `<div class="social" id="social"></div>` : ""}
       ${guest && state.pendingEmail ? `<div class="pending-email">
           <p>📧 ส่งอีเมลยืนยันไปที่ <b>${esc(state.pendingEmail)}</b> แล้ว</p>
           <p class="muted">เปิดอีเมลจาก <b>Supabase Auth</b> หัวข้อ “Confirm your new email address” แล้วแตะลิงก์สีฟ้า <b>Confirm new email address</b> จากนั้นกลับมาที่เกม (หรือกดปุ่มนี้)</p>
@@ -1068,9 +1069,23 @@
     }
   }
   setInterval(() => { if (state.pendingEmail && screen === "home" && document.visibilityState === "visible") checkLinked(); }, 5000);
+  const PROVIDERS = { google: { name: "Google", icon: "G" }, twitter: { name: "X", icon: "𝕏" }, x: { name: "X", icon: "𝕏" }, facebook: { name: "Facebook", icon: "f" }, discord: { name: "Discord", icon: "💬" } };
   function bindAccountCard() {
     if (!window.Online || !Online.enabled || !Online.user) return;
     const msg = t => { const m = $("accmsg"); if (m) m.textContent = t; };
+    // one-tap sign-in buttons, only for providers switched on in Supabase
+    if ($("social")) Online.providers().then(list => {
+      const box = $("social"); if (!box) return;
+      const known = list.filter(k => PROVIDERS[k]);
+      if (!known.length) return;
+      box.innerHTML = `<p class="muted" style="margin:12px 0 6px">เข้าสู่ระบบด้วยบัญชีที่มีอยู่ ความคืบหน้าในเครื่องนี้จะติดไปด้วย</p>` +
+        known.map(k => `<button class="btn social-btn sb-${k}" data-p="${k}"><span class="sb-ico">${PROVIDERS[k].icon}</span>เข้าสู่ระบบด้วย ${PROVIDERS[k].name}</button>`).join("") +
+        `<p class="muted center" style="margin:10px 0 0">หรือใช้อีเมล</p>`;
+      box.querySelectorAll("[data-p]").forEach(b => b.onclick = async () => {
+        b.disabled = true;
+        try { await Online.signInWith(b.dataset.p); } catch (e) { b.disabled = false; msg("ไม่สำเร็จ: " + e.message); }
+      });
+    });
     Online.profile().then(p => { if (p && $("accname")) { $("accname").value = p.display_name; $("acccc").value = p.country; } }).catch(() => {});
     $("accsave").onclick = async () => {
       const name = $("accname").value.trim();
@@ -2272,6 +2287,13 @@
       const uid = u ? u.id : null;
       if (uid !== lastUid) { lastUid = uid; if (screen === "home") go(renderHome); }
     });
+    // a sign-in that failed at the provider comes back with an error in the address
+    const back = new URLSearchParams(location.hash.slice(1) + "&" + location.search.slice(1));
+    if (back.get("error_description")) {
+      setTimeout(() => banner("เข้าสู่ระบบไม่สำเร็จ ลองใหม่อีกครั้ง", "bad", 2500), 800);
+      console.warn("sign-in error:", back.get("error_description"));
+      history.replaceState(null, "", location.pathname);
+    }
     Online.init().then(async u => {
       if (!u) return;
       try {

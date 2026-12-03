@@ -737,3 +737,8 @@ html.calm .confetti, html.calm .fx-burst, html.calm .fx-edge { display: none; }
 html.calm .tile.in, html.calm .build-line.wrong { animation: none; }
 .pending-email { margin-top: 12px; padding: 12px; border-radius: 14px; background: #fff8e8; border: 2px solid #ffd98a; }
 .pending-email p { margin: 0 0 8px; }
+.social-btn { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 8px; background: #fff; color: var(--ink); border: 2px solid var(--line); box-shadow: 0 4px 0 var(--line); }
+.social-btn .sb-ico { width: 26px; height: 26px; border-radius: 50%; display: inline-grid; place-items: center; font-weight: 900; font-size: 15px; color: #fff; background: #4285f4; }
+.sb-twitter .sb-ico, .sb-x .sb-ico { background: #000; }
+.sb-facebook .sb-ico { background: #1877f2; }
+.sb-discord .sb-ico { background: #5865f2; }

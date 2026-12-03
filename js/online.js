@@ -10,7 +10,7 @@
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
   }) : null;
 
-  let user = null, offset = 0, saveTimer = null;
+  let user = null, offset = 0, saveTimer = null, providerList = null;
   const listeners = new Set();
   const emit = () => listeners.forEach(f => { try { f(user); } catch (e) { console.error(e); } });
   const must = ({ data, error }) => { if (error) throw error; return data; };
@@ -71,6 +71,20 @@
       const { data, error } = await sb.auth.refreshSession();
       if (!error && data && data.user) { user = data.user; emit(); }
       return user;
+    },
+    // Social sign-in (Google, X, ...). Which ones are switched on comes from the project's public auth settings,
+    // so a button only appears once its provider is set up in Supabase.
+    async providers() {
+      if (!enabled) return [];
+      if (!providerList) providerList = fetch(cfg.supabaseUrl + "/auth/v1/settings", { headers: { apikey: cfg.supabaseAnonKey } })
+        .then(r => r.json()).then(s => Object.keys(s.external || {}).filter(k => s.external[k] && !["email", "phone", "anonymous_users"].includes(k)))
+        .catch(() => []);
+      return providerList;
+    },
+    // Leaves this page for the provider and comes back signed in. The progress on this device is kept:
+    // at start-up the newer of this device's save and the account's cloud save wins.
+    async signInWith(provider) {
+      must(await sb.auth.signInWithOAuth({ provider, options: { redirectTo: location.origin + location.pathname } }));
     },
     async signOut() { await sb.auth.signOut(); user = null; emit(); },
 
