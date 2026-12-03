@@ -104,7 +104,8 @@
         const { error } = await sb.from("saves").upsert({ user_id: user.id, data, updated_at: new Date().toISOString() });
         if (error) console.warn("cloud save failed", error);
       };
-      if (now) up(); else saveTimer = setTimeout(up, 3000);
+      if (now) return up();
+      saveTimer = setTimeout(up, 3000);
     },
 
     // ---------- duels ----------

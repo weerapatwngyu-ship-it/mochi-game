@@ -826,3 +826,4 @@ html.calm .tile.in, html.calm .build-line.wrong { animation: none; }
 .drop.correct { border-color: #3cc47c; box-shadow: 0 4px 0 #3cc47c; background: #e9fbf1; }
 .drop.wrong { border-color: #ef5a5a; box-shadow: 0 4px 0 #ef5a5a; background: #fdecec; }
 @media (max-width: 560px) { .rain-field { height: 340px; } .drop { font-size: 15px; padding: 8px; max-width: 24%; } }
+.btn.secondary.logout-btn { margin-top: 12px; color: #d9534f; border-color: #f3c2c0; }

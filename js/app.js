@@ -1198,7 +1198,7 @@
         <input id="accemail" class="typebox small" type="email" autocomplete="email" placeholder="อีเมลของคุณ">
         <button class="btn" id="acclink">ผูกอีเมลกับบัญชีนี้</button>
         <p class="center"><button class="back" id="acclogin" style="font-size:13px">มีบัญชีในเครื่องอื่นแล้ว? ล็อกอินด้วยอีเมล</button></p>`
-        : `<p class="center"><button class="back" id="accout" style="font-size:13px">ออกจากระบบ</button></p>`}
+        : `<button class="btn secondary logout-btn" id="accout">🚪 ออกจากระบบ</button>`}
       <p class="muted" id="accmsg"></p>
     </div>`;
   }
@@ -1255,7 +1255,17 @@
       if (!/^\S+@\S+\.\S+$/.test(email())) return msg("ใส่อีเมลที่เคยผูกไว้ในช่องด้านบนก่อน");
       try { await Online.loginEmail(email()); msg("ส่งอีเมลแล้ว · เปิดอีเมลจาก Supabase Auth ในเครื่องนี้ แล้วแตะลิงก์สีฟ้า Log In"); } catch (e) { msg("ไม่สำเร็จ: " + e.message); }
     };
-    if ($("accout")) $("accout").onclick = async () => { if (confirm("ออกจากระบบ? ความคืบหน้ายังอยู่ในเครื่องนี้")) { await Online.signOut(); await Online.init(); go(renderWelcome); } };
+    // Sign out: upload the latest progress first, then clear this device so the next person starts clean
+    // (the progress stays in the account and comes back on the next sign-in).
+    if ($("accout")) $("accout").onclick = async () => {
+      if (!confirm("ออกจากระบบ?\nความคืบหน้าบันทึกไว้ในบัญชีแล้ว ล็อกอินกลับมาเมื่อไหร่ก็เล่นต่อได้")) return;
+      const b = $("accout"); b.disabled = true; b.textContent = "กำลังออกจากระบบ…";
+      try { await Online.pushSave(state, true); } catch (e) { console.warn("final save failed", e); }
+      await Online.signOut();
+      state = fresh(); localStorage.setItem(KEY, JSON.stringify(state)); unlockAll = false; applyMotion();
+      await Online.init();
+      go(renderWelcome);
+    };
   }
 
   // Jump bar: tap a world to scroll to it on the long map
