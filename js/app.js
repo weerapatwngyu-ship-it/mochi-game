@@ -422,18 +422,26 @@
   }
   // ---------- Sound effects (made with Web Audio, no files) ----------
   const SFX = (() => {
-    let ctx = null;
+    let ctx = null, endsAt = 0;
     const on = () => state.sound !== "off";
+    // iPhone: let effects play like the word recordings do (also with the silent switch on), instead of
+    // being muted or cut off whenever a word is spoken
+    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {}
     const ac = () => {
       if (!ctx) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; ctx = new C(); }
-      if (ctx.state === "suspended") ctx.resume();
+      // "suspended" after the app was in the background, "interrupted" on iPhone after speech or a call
+      if (ctx.state !== "running" && ctx.state !== "closed") ctx.resume().catch(() => {});
       return ctx;
     };
-    // phones only allow sound after a tap: wake the audio on the first one
-    ["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => { if (on()) ac(); }, { once: true, capture: true }));
+    // a small head start so a busy phone doesn't swallow the start of each sound
+    const LEAD = 0.03;
+    const at = (c, start, dur) => { const t = c.currentTime + LEAD + start; endsAt = Math.max(endsAt, t + dur); return t; };
+    // phones only allow sound after a tap: wake the audio on every tap until it is running
+    ["pointerdown", "touchend", "keydown"].forEach(ev => document.addEventListener(ev, () => { if (on() && (!ctx || ctx.state !== "running")) ac(); }, { capture: true, passive: true }));
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && ctx && on()) ac(); });
     function tone(freq, start, dur, { type = "triangle", vol = 0.25, to = null, attack = 0.005 } = {}) {
       const c = ac(); if (!c) return;
-      const t = c.currentTime + start, o = c.createOscillator(), g = c.createGain();
+      const t = at(c, start, dur), o = c.createOscillator(), g = c.createGain();
       o.type = type; o.frequency.setValueAtTime(freq, t);
       if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
       g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
@@ -442,7 +450,7 @@
     // filtered noise: whoosh (rising) / crackle
     function noise(start, dur, { from = 400, to = 3000, vol = 0.3, q = 1.2 } = {}) {
       const c = ac(); if (!c) return;
-      const t = c.currentTime + start, len = Math.ceil(c.sampleRate * dur), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+      const t = at(c, start, dur), len = Math.ceil(c.sampleRate * dur), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
       const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
       s.buffer = buf; f.type = "bandpass"; f.Q.value = q;
@@ -453,18 +461,25 @@
     const crackle = (start, dur, n, vol) => { for (let i = 0; i < n; i++) noise(start + rand(0, dur), 0.04, { from: 2500, to: 5000, vol, q: 4 }); };
     return {
       on,
+      // seconds until the last effect finishes (speech waits for it, so it doesn't cut the effect off)
+      endsIn: () => ctx ? Math.max(0, endsAt - ctx.currentTime) : 0,
       correct() { if (!on()) return; tone(880, 0, 0.12, { vol: 0.22 }); tone(1318.5, 0.09, 0.28, { vol: 0.22 }); tone(2637, 0.09, 0.18, { type: "sine", vol: 0.06 }); },
       wrong() { if (!on()) return; tone(220, 0, 0.18, { type: "square", vol: 0.08, to: 180 }); tone(160, 0.15, 0.32, { type: "square", vol: 0.08, to: 110 }); },
       timeout() { if (!on()) return; [0, 0.14, 0.28].forEach(s => tone(660, s, 0.08, { type: "square", vol: 0.06 })); tone(330, 0.42, 0.35, { type: "square", vol: 0.07, to: 200 }); },
       tick() { if (!on()) return; tone(1200, 0, 0.04, { type: "square", vol: 0.04 }); },
-      fire(tier) {
+      // d = delay, so the "correct" chime that plays at the same moment is heard in full first
+      fire(tier, d = 0) {
         if (!on()) return;
-        noise(0, 0.5 + tier * 0.15, { from: 300, to: 2500 + tier * 800, vol: 0.25 + tier * 0.08 });        // whoosh
-        crackle(0.15, 0.8 + tier * 0.3, 6 * tier, 0.12 + tier * 0.03);                                       // fire crackle
+        noise(d, 0.5 + tier * 0.15, { from: 300, to: 2500 + tier * 800, vol: 0.22 + tier * 0.06 });        // whoosh
+        crackle(d + 0.15, 0.8 + tier * 0.3, 6 * tier, 0.1 + tier * 0.025);                                   // fire crackle
         const notes = tier === 1 ? [523, 659, 784] : tier === 2 ? [523, 659, 784, 1047] : [392, 523, 659, 784, 1047, 1319];
-        notes.forEach((f, i) => tone(f, 0.12 + i * (tier === 3 ? 0.07 : 0.09), 0.35, { type: "sawtooth", vol: 0.07 }));
-        if (tier >= 2) tone(1568, 0.12 + notes.length * 0.09, 0.6, { type: "triangle", vol: 0.12 });
-        if (tier === 3) { tone(55, 0, 1.2, { type: "sine", vol: 0.5, to: 40, attack: 0.05 }); noise(0.4, 1.0, { from: 150, to: 400, vol: 0.35, q: 0.7 }); }  // rumble
+        const step = tier === 3 ? 0.07 : 0.09;
+        notes.forEach((f, i) => {                                                                          // fanfare, clear above the whoosh
+          tone(f, d + 0.12 + i * step, 0.35, { type: "sawtooth", vol: 0.09 });
+          tone(f * 2, d + 0.12 + i * step, 0.25, { type: "triangle", vol: 0.08 });
+        });
+        if (tier >= 2) tone(1568, d + 0.12 + notes.length * step, 0.6, { type: "triangle", vol: 0.16 });
+        if (tier === 3) { tone(55, d, 1.2, { type: "sine", vol: 0.45, to: 40, attack: 0.05 }); noise(d + 0.4, 1.0, { from: 150, to: 400, vol: 0.3, q: 0.7 }); }  // rumble
       }
     };
   })();
@@ -485,14 +500,14 @@
     box.innerHTML = `<div class="fire-glow"></div>${flames}
       <div class="fire-core"><span class="fire-big">🔥</span><b>x${n}</b><small>${label}</small></div>`;
     document.body.appendChild(box);
-    SFX.fire(tier);
+    SFX.fire(tier, 0.25);
     if (tier === 3 && !calm()) bump(document.body, "quake");
     if (navigator.vibrate) navigator.vibrate(tier === 3 ? [40, 30, 40, 30, 80] : tier === 2 ? [40, 30, 60] : 40);
     const t = setTimeout(() => box.remove(), 1500 + tier * 300);
     onLeave(() => { clearTimeout(t); box.remove(); });
   }
 
-  if (location.hostname === "localhost") window.mochiDebug = { fireStreak }; // local testing only
+  if (location.hostname === "localhost") window.mochiDebug = { fireStreak, SFX }; // local testing only
 
   // After an answer: the Next button counts down and moves on by itself.
   // Tapping the answer card (to listen or read longer) stops the countdown.
@@ -811,7 +826,13 @@
       const tm = root.querySelector("#qtimer"); if (tm) tm.classList.add("stopped");
       if (navigator.vibrate) navigator.vibrate(correct ? 25 : [60, 40, 60]); // phones: short buzz = right, double buzz = wrong
       correct ? SFX.correct() : info.timeout ? SFX.timeout() : SFX.wrong();
-      if (q.type === "build" && !isZh() && !isJa()) setTimeout(() => speak(q.word.ex), 350);  // hear the whole sentence
+      // hear the whole sentence, once the effects (chime, streak fire) are over: on phones speech cuts them off
+      if (q.type === "build" && !isZh() && !isJa()) setTimeout(function sayEx() {
+        if (!root.isConnected) return;
+        const wait = SFX.endsIn();
+        if (wait > 0.05) return setTimeout(sayEx, wait * 1000 + 50);
+        speak(q.word.ex);
+      }, 350);
       onAnswer(correct, info);
     };
     let submitNow; // (fromTimeout) => true if an answer was produced
