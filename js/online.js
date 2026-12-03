@@ -43,7 +43,7 @@
         session = r.data.session;
       }
       user = session.user;
-      await measureOffset();
+      measureOffset();   // duels need it; don't hold up the start for it
       emit();
       return user;
     },

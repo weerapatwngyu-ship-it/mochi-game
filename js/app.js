@@ -586,9 +586,9 @@
     $("intro").onclick = begin;
     onKeys(e => { if (!gone && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); begin(); } });
     if (calm()) return later(begin, 900);
-    const goAt = boss ? 1700 : 1200;
+    const goAt = boss ? 1000 : 600;
     later(() => { const g = $("igo"); if (g) { g.textContent = boss ? "สู้!" : "เริ่ม!"; g.classList.add("now"); } }, goAt);
-    later(begin, goAt + 650);
+    later(begin, goAt + 400);
   }
 
   // Countdown splash for same-device duels: both players slide in, 3-2-1, go
@@ -2773,9 +2773,20 @@
   tickLives(); save();
   // Online: wait for the account and the cloud save, then the welcome screen (guests) or the game (signed in)
   if (window.Online && Online.enabled) {
-    screen = "splash";
-    app.innerHTML = `<div class="narrow welcome"><div class="logo big">🥟 โมจิ<span>ดวลคำศัพท์</span></div><div class="card hero">${Mascot.svg("idle")}<div class="bubble">กำลังโหลด…</div></div></div>`;
-    setTimeout(() => { if (screen === "splash") go(renderHome); }, 8000);
+    // The sign-in this device already has (Supabase keeps it in localStorage) lets the right screen show at once,
+    // without waiting for the network; the cloud save is merged in the background and the map redrawn if it was newer.
+    let stored = null;
+    try { const ref = new URL(window.MOCHI_CONFIG.supabaseUrl).hostname.split(".")[0]; stored = JSON.parse(localStorage.getItem("sb-" + ref + "-auth-token") || "null"); } catch (e) { /* none */ }
+    const storedUser = stored && (stored.user || (stored.currentSession && stored.currentSession.user));
+    const hasLocal = Object.keys(state.words || {}).length > 0 || !!state.placed;
+    const justSignedIn = /access_token|code=/.test(location.hash + location.search);
+    if (!justSignedIn && (!storedUser || storedUser.is_anonymous)) go(renderWelcome);
+    else if (!justSignedIn && hasLocal) go(renderHome);
+    else {   // first visit on this device for an account: wait for its cloud save (at most 4 s)
+      screen = "splash";
+      app.innerHTML = `<div class="narrow welcome"><div class="logo big">🥟 โมจิ<span>ดวลคำศัพท์</span></div><div class="card hero">${Mascot.svg("idle")}<div class="bubble">กำลังโหลด…</div></div></div>`;
+      setTimeout(() => { if (screen === "splash") go(renderHome); }, 4000);
+    }
   } else go(renderHome);
   const enterGame = () => { if (screen === "splash") go(Online.user && Online.isGuest ? renderWelcome : renderHome); };
 
