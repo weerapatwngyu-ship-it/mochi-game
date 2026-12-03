@@ -1,0 +1,58 @@
+# Builds the site and publishes it on GitHub Pages: the game (public/index.html, unchanged plain JavaScript)
+# at the root, plus the word library pages made by Next.js. Everything is plain files: no server.
+# Needs once: GitHub -> Settings -> Pages -> Source: "GitHub Actions".
+name: Publish site
+
+on:
+  push:
+    branches: [main]
+  # voice files committed by the "Make voice files" workflow don't start other workflows by themselves
+  workflow_run:
+    workflows: ["Make voice files"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Build
+        run: npx next build
+        env:
+          BASE_PATH: /mochi-game
+          NEXT_PUBLIC_SITE_URL: https://weerapatwngyu-ship-it.github.io/mochi-game
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Check the game page is the one at the root
+        run: grep -q 'id="app"' out/index.html && test -f out/sw.js && test -f out/words/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: out
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

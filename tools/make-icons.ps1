@@ -1,7 +1,7 @@
-# Draws the app icons (the Mochi mascot) as PNG files into ../icons.
+# Draws the app icons (the Mochi mascot) as PNG files into ../public/icons.
 # Run again after changing the design:  powershell -ExecutionPolicy Bypass -File tools\make-icons.ps1
 Add-Type -AssemblyName System.Drawing
-$out = Join-Path (Split-Path $PSScriptRoot -Parent) "icons"
+$out = Join-Path (Split-Path $PSScriptRoot -Parent) "public\icons"
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
 function New-Icon([int]$size, [string]$file, [bool]$maskable) {

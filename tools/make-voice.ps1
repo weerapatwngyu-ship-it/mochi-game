@@ -30,7 +30,7 @@ function AwaitAction($op) {
   $t = $m.Invoke($null, @($op)); $t.Wait(-1) | Out-Null
 }
 
-$root = Split-Path -Parent $PSScriptRoot
+$root = Join-Path (Split-Path -Parent $PSScriptRoot) "public"   # the game files (packs/, audio/) live in public/
 $culture = @{ zh = "zh-CN"; ja = "ja-JP"; test = "en-US" }[$Lang]
 $synth = New-Object Windows.Media.SpeechSynthesis.SpeechSynthesizer
 $voices = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | Where-Object { $_.Language -eq $culture }
