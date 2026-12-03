@@ -44,7 +44,10 @@ npm run dev
 3. ประโยคสำหรับด่านแต่งประโยค (ไม่บังคับ): `public/packs/sentences.js`
 4. ไฟล์ใหม่ต้องเพิ่มชื่อใน `lib/packs.ts` และ `public/sw.js` (แล้วเพิ่ม VERSION ใน sw.js)
 5. ไอคอนหมวดใช้อีโมจิที่มีใน `public/js/icons.js` เท่านั้น
-6. เสียงจีน/ญี่ปุ่น: รัน `tools/make-voice.ps1 -Lang zh` และ `-Lang ja` บน Windows (ทำเฉพาะคำที่ยังไม่มีไฟล์)
+6. เสียงจีน/ญี่ปุ่น: **อัตโนมัติ** — push คำใหม่ขึ้น `main` แล้ว GitHub Actions ("Make voice files",
+   `.github/workflows/make-voice.yml`) จะอัดเสียงเฉพาะคำที่ยังไม่มีไฟล์ แล้ว commit กลับมาให้เอง
+   (สั่งรันเองได้ที่ GitHub → Actions → Make voice files → Run workflow)
+   ทางเลือก: รัน `tools/make-voice.ps1 -Lang zh` / `-Lang ja` บน Windows หรือ `python tools/make-voice-cloud.py --lang zh`
    ระหว่างที่ยังไม่มีไฟล์เสียง เกมใช้เสียงอ่านของเครื่องผู้เล่นแทนอัตโนมัติ
 
 ## รูปแชร์โซเชียล
@@ -59,7 +62,11 @@ npm run dev
 | หน้าจอ | สถานะ |
 |---|---|
 | บทเรียน (การ์ดคำศัพท์) — `game/screens/LessonScreen.tsx` | ✅ React |
-| หน้าแรก/แผนที่, ทดสอบ, บอส, มินิเกม, ดวล, วัดระดับ, ต้อนรับ | ⏳ ยังเป็น app.js |
+| ทดสอบด่าน + สู้บอส — `game/screens/TestScreen.tsx` | ✅ React (กล่องคำถามข้างในยังเป็น app.js) |
+| กล่องคำถาม (`questionHTML`/`bindQuestion` ใช้ร่วมกับดวล ทบทวน วัดระดับ) | ⏳ ถัดไป |
+| หน้าแรก/แผนที่, ผลสอบ, มินิเกม, ดวล, วัดระดับ, ต้อนรับ | ⏳ ยังเป็น app.js |
+
+ส่วนที่ app.js ยังวาดเองภายในหน้าจอ React ให้ใส่ class `ic-ok` (ให้ iconize.js ยังเปลี่ยนอีโมจิเป็นไอคอนได้)
 
 วิธีย้ายหน้าจอถัดไป: เขียน component ใน `game/screens/` → เพิ่ม props ใน `ScreenProps` (`game/bridge.ts`) →
 ลงทะเบียนใน `SCREENS` (`game/mount.tsx`) → ใน app.js เปลี่ยนฟังก์ชัน `renderXxx` ให้เรียก `MochiUI.mount(...)`

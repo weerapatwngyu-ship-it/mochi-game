@@ -878,7 +878,8 @@
         : isJa() ? "พิมพ์โรมาจิ (เช่น arigatou) หรือคานะ แล้วกด Enter" : "พิมพ์คำตอบ แล้วกด Enter";
       body = `${hintText}<input class="typebox" id="typein" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${ph}"><button class="btn" id="typego">ส่งคำตอบ</button>`;
     } else {
-      const pyOf = i => q.type !== "meaning" && q.showPy && reading(q.choiceWords[i]) ? `<small class="py">${esc(reading(q.choiceWords[i]))}</small>` : "";
+      // true/false questions have no choiceWords (their choices are just "ถูก"/"ผิด")
+      const pyOf = i => q.type !== "meaning" && q.showPy && q.choiceWords && q.choiceWords[i] && reading(q.choiceWords[i]) ? `<small class="py">${esc(reading(q.choiceWords[i]))}</small>` : "";
       body = `<div class="choices">${q.choices.map((c, i) => `<button class="choice ${q.removed.includes(c) ? "removed" : ""}" data-i="${i}"><kbd>${i + 1}</kbd><span class="ctext">${esc(c)}${pyOf(i)}</span></button>`).join("")}</div>
         <button class="btn confirm" id="confirm" disabled>เลือกคำตอบก่อน</button>`;
     }
@@ -1600,84 +1601,87 @@
     run.qs.push(Object.assign(buildQ(q.word, type, false, run.attempts[id] > 1 ? 2 : 1), { retry: true }));
   }
 
+  // Drawn by React: game/screens/TestScreen.tsx (props in game/bridge.ts). The question box inside it is still
+  // questionHTML/bindQuestion (shared with the other modes); the scoring below is unchanged.
   function renderTestQ(run) {
     screen = "test";
     const s = run.stage, boss = s.kind === "boss";
-    const q = run.qs[run.i], n = run.qs.length, need = run.need;
-    const bossHP = Math.max(0, need - run.correct);
-    const diffTag = run.diffIdx != null ? `<span class="chip">${RULES.difficulties[run.diffIdx].icon} ${RULES.difficulties[run.diffIdx].name}</span>` : "";
-    const tag = q.retry ? `<span class="chip retry-chip">✍️ แก้ตัว</span>` : q.review ? `<span class="chip review-chip">🔁 ทบทวน</span>` : "";
-    app.innerHTML = `
-      ${hud()}
-      <div class="narrow">
-      <div class="row wraprow"><b>${boss ? "👑 " : ""}${esc(s.title)}</b>${diffTag}<span class="chip pipchip" title="ความยากของด่านนี้">${pips(run.t)}</span>${s.breather ? `<span class="chip breath-chip">🍃 พักหายใจ</span>` : ""}${tag}<span class="spacer"></span><span class="muted">ผ่านที่ ${need}/${run.base}</span></div>
-      <div class="row"><div class="progress"><i style="width:${run.i / n * 100}%"></i></div><span class="muted">${run.i + 1}/${n}</span></div>
-      <div class="test-hero">
-        <div id="m" class="mini-m">${Mascot.svg("idle")}</div>
-        ${boss
-          ? `<div class="bossbox"><div class="hpbar"><i id="hp" style="width:${bossHP / need * 100}%"></i></div><span class="boss-ico" id="bossico">${s.icon}</span><span class="muted" id="hptext">HP ${bossHP}</span></div>`
-          : `<div class="bubble" id="say"></div>`}
-      </div>
-      <div id="q">${questionHTML(q, { seconds: secondsFor(q, run.t) })}</div>
-      <div id="fb"></div></div>`;
-    bindBack();
-    const m = $("m");
-    if ($("say")) mascotSay($("say"), q.retry ? "มาแก้ตัวกัน! ✍️" : run.i === 0 ? "ลุยเลย! โมจิเชียร์อยู่นะ 📣" : `ตอบถูก ${run.correct} ข้อแล้ว`, m);
+    const q = run.qs[run.i], need = run.need;
     const timed = { seconds: secondsFor(q, run.t) };
-    bindQuestion($("q"), q, (ok, info) => {
-      if (q.retry) {
-        if (!ok) { record(q.word.id, false); queueCorrection(run, q); }
-      } else {
-        record(q.word.id, ok);
-        if (ok) run.correct++; else run.missed.push(q.word);
-        if (!ok && run.correction) queueCorrection(run, q);
-      }
-      save();
-      const n = run.qs.length; // the queue may have grown
-      Mascot.setPose(m, ok ? (boss && !q.retry ? "attack" : "happy") : "hurt", 1500);
-      // in-game effects: sparks on a right answer, red edges on a wrong one, streak banners
-      const pb = app.querySelector(".progress i"); if (pb) pb.style.width = (run.i + 1) / n * 100 + "%";
-      if (ok) {
-        burst($("q").querySelector(".choice.correct, #typein") || m, 10);
-        if (!q.retry) {
-          run.streak = (run.streak || 0) + 1;
-          if (isFireStep(run.streak)) fireStreak(run.streak);
-          else if (run.streak > 3) banner(`🔥 ถูก ${run.streak} ข้อติด!`, run.streak >= 5 ? "hot" : "", 1100);
+    app.innerHTML = `${hud()}<div class="narrow" id="ui"></div>`;
+    bindBack();
+    let moved = false;
+    const unmount = window.MochiUI.mount("test", $("ui"), {
+      title: s.title, icon: s.icon, boss,
+      diff: run.diffIdx != null ? { icon: RULES.difficulties[run.diffIdx].icon, name: RULES.difficulties[run.diffIdx].name } : null,
+      pips: pips(run.t), breather: !!s.breather,
+      tag: q.retry ? "retry" : q.review ? "review" : null,
+      need, base: run.base, index: run.i, total: run.qs.length,
+      hp: Math.max(0, need - run.correct),
+      mascotSvg: Mascot.svg("idle"),
+      autoNextSeconds: AUTO_NEXT_SECONDS,
+      mountQuestion: (el, onAnswer) => { el.innerHTML = questionHTML(q, timed); bindQuestion(el, q, onAnswer, timed); },
+      start: els => {
+        if (els.bubble) mascotSay(els.bubble, q.retry ? "มาแก้ตัวกัน! ✍️" : run.i === 0 ? "ลุยเลย! โมจิเชียร์อยู่นะ 📣" : `ตอบถูก ${run.correct} ข้อแล้ว`, els.mascot);
+        if (run.i === run.qs.length - 1 && run.qs.length > 1 && !q.retry) banner("ข้อสุดท้าย! 💪", "last", 1100);
+      },
+      answer: (ok, info, els) => {
+        if (q.retry) {
+          if (!ok) { record(q.word.id, false); queueCorrection(run, q); }
+        } else {
+          record(q.word.id, ok);
+          if (ok) run.correct++; else run.missed.push(q.word);
+          if (!ok && run.correction) queueCorrection(run, q);
         }
-      } else {
-        edgeFlash("bad");
-        if (!q.retry) run.streak = 0;
-        if (info.timeout) banner("⏰ หมดเวลา!", "bad", 1000);
-      }
-      if (q.retry) {
-        const sayEl = $("say");
-        mascotSay(sayEl, ok ? "แก้ตัวสำเร็จ! จำได้แล้วนะ 💪" : "ยังไม่ถูก เดี๋ยวกลับมาถามอีกรอบ", m);
-      } else if (boss) {
+        save();
+        const n = run.qs.length; // the queue may have grown
+        const m = els.mascot;
+        Mascot.setPose(m, ok ? (boss && !q.retry ? "attack" : "happy") : "hurt", 1500);
+        // in-game effects: sparks on a right answer, red edges on a wrong one, streak banners
+        if (ok) {
+          burst(els.q.querySelector(".choice.correct, #typein") || m, 10);
+          if (!q.retry) {
+            run.streak = (run.streak || 0) + 1;
+            if (isFireStep(run.streak)) fireStreak(run.streak);
+            else if (run.streak > 3) banner(`🔥 ถูก ${run.streak} ข้อติด!`, run.streak >= 5 ? "hot" : "", 1100);
+          }
+        } else {
+          edgeFlash("bad");
+          if (!q.retry) run.streak = 0;
+          if (info.timeout) banner("⏰ หมดเวลา!", "bad", 1000);
+        }
         const hp = Math.max(0, need - run.correct);
-        $("hp").style.width = hp / need * 100 + "%";
-        $("hptext").textContent = "HP " + hp;
-        bump($("bossico"), ok ? "hit" : "taunt");
-        if (ok && hp === 0 && !run.ko) { run.ko = true; later(() => { banner("💥 K.O.!", "ko", 1500); burst($("bossico"), 14, ["💥", "⭐", "✨"]); }, 300); }
-      } else {
-        const sayEl = $("say");
-        const cheer = ["เก่งมาก! ✨", "ถูกต้อง! 🎉", "สุดยอด!", "แม่นมาก! 🎯", "เยี่ยมไปเลย!"];
-        const comfort = ["ไม่เป็นไร จำไว้นะ", "เกือบแล้ว! สู้ต่อ 💪", "คำนี้จำไว้นะ โมจิเชื่อในตัวคุณ"];
-        mascotSay(sayEl, ok ? `${pick(cheer)} (${run.correct} ถูก)` : pick(comfort), m);
+        if (q.retry) {
+          mascotSay(els.bubble, ok ? "แก้ตัวสำเร็จ! จำได้แล้วนะ 💪" : "ยังไม่ถูก เดี๋ยวกลับมาถามอีกรอบ", m);
+        } else if (boss) {
+          bump(els.bossIco, ok ? "hit" : "taunt");
+          if (ok && hp === 0 && !run.ko) { run.ko = true; later(() => { banner("💥 K.O.!", "ko", 1500); burst(els.bossIco, 14, ["💥", "⭐", "✨"]); }, 300); }
+        } else {
+          const cheer = ["เก่งมาก! ✨", "ถูกต้อง! 🎉", "สุดยอด!", "แม่นมาก! 🎯", "เยี่ยมไปเลย!"];
+          const comfort = ["ไม่เป็นไร จำไว้นะ", "เกือบแล้ว! สู้ต่อ 💪", "คำนี้จำไว้นะ โมจิเชื่อในตัวคุณ"];
+          mascotSay(els.bubble, ok ? `${pick(cheer)} (${run.correct} ถูก)` : pick(comfort), m);
+        }
+        const w = q.word;
+        const cur = state.lang === "zh" ? "zh" : state.lang === "ja" ? "ja" : state.lang;
+        return {
+          ok, total: n, isLast: run.i === n - 1,
+          hp: boss ? hp : null,
+          verdict: ok ? (q.retry ? "แก้ตัวสำเร็จ!" : "ถูกต้อง!") : info.timeout ? "⏰ หมดเวลา" : "ยังไม่ถูก",
+          correctionNote: !ok && !!run.correction && (run.attempts[w.id] || 0) <= 3,
+          word: { text: T(w), reading: reading(w), meaning: w.m, ex: w.ex || "", exm: w.exm || "",
+            forms: { us: w.us || w.w, uk: w.uk || w.w, zh: w.zh, py: w.py, ja: w.ja, kana: w.kana, th: w.m, cur } },
+          sentence: q.type === "build" && !q.scramble ? { text: sentText(w), exm: w.exm || "" } : null
+        };
+      },
+      speak: (text, lang) => speak(text, lang),
+      next: () => {
+        if (moved) return;   // auto-advance and a tap can both fire
+        moved = true;
+        run.i++;
+        run.i < run.qs.length ? go(renderTestQ, run) : go(renderTestResult, run);
       }
-      const w = q.word;
-      const verdict = ok ? (q.retry ? "แก้ตัวสำเร็จ!" : "ถูกต้อง!") : info.timeout ? "⏰ หมดเวลา" : "ยังไม่ถูก";
-      $("fb").innerHTML = `
-        <div class="feedback ${ok ? "good" : "bad"}">${q.type === "build" && !q.scramble
-          ? `${verdict}<div class="fb-sent"><button class="speak" data-say="${esc(sentText(w))}" aria-label="ฟังประโยค">🔊</button><b>${esc(sentText(w))}</b></div><span style="font-weight:400">${esc(w.exm)}</span><br><span class="muted" style="font-weight:400">คำสำคัญ: ${esc(T(w))}${reading(w) ? ` (${esc(reading(w))})` : ""} = ${esc(w.m)}</span>`
-          : `${verdict} · <b>${disp(w)}</b> = ${esc(w.m)}${formsLine(w)}<br><span style="font-weight:400">${esc(w.ex)} — ${esc(w.exm)}</span>`}${!ok && run.correction && (run.attempts[w.id] || 0) <= 3 ? `<br><span class="fb-note">✍️ คำนี้จะกลับมาให้แก้ตัวท้ายด่าน</span>` : ""}</div>
-        <div style="height:12px"></div><button class="btn" id="nx">${run.i === n - 1 ? "ดูผล" : "ถัดไป"} <kbd>Enter</kbd></button>`;
-      $("fb").querySelectorAll(".fb-sent [data-say]").forEach(b => b.onclick = () => speak(b.dataset.say));
-      const nx = $("nx");
-      setTimeout(() => nx.focus(), 50);
-      nx.onclick = () => { run.i++; run.i < n ? go(renderTestQ, run) : go(renderTestResult, run); };
-      autoNext(nx, run.i === n - 1 ? "ดูผล" : "ถัดไป");
-    }, timed);
-    if (run.i === n - 1 && n > 1 && !q.retry) banner("ข้อสุดท้าย! 💪", "last", 1100);
+    });
+    onLeave(unmount);
   }
 
   function renderTestResult(run) {

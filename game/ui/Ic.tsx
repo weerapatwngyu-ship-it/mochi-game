@@ -9,3 +9,9 @@ export function Ic({ e }: { e: string }) {
 export function CC({ code }: { code: string }) {
   return <span className={`cc cc-${code}`}>{code}</span>;
 }
+
+/** Text with its emoji drawn as icons, e.g. a verdict like "⏰ หมดเวลา". */
+export function IcText({ text }: { text: string }) {
+  const parts = text.split(/(\p{Extended_Pictographic}(?:️|‍\p{Extended_Pictographic})*)/u);
+  return <>{parts.map((s, i) => (i % 2 ? <Ic key={i} e={s} /> : s))}</>;
+}

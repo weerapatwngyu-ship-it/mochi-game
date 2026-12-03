@@ -1,0 +1,51 @@
+# Records Chinese / Japanese voice files for new words (tools/make-voice-cloud.py) and commits them.
+# Runs when the word packs change on main, or by hand: GitHub -> Actions -> "Make voice files" -> Run workflow.
+# Only words WITHOUT a recording get one; existing files are never touched.
+name: Make voice files
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "public/packs/extra-*.js"
+      - "tools/make-voice-cloud.py"
+      - ".github/workflows/make-voice.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: make-voice
+  cancel-in-progress: false
+
+jobs:
+  voices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: |
+          pip install edge-tts==7.4.2
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+
+      - name: Record missing Chinese voices
+        run: python tools/make-voice-cloud.py --lang zh
+
+      - name: Record missing Japanese voices
+        run: python tools/make-voice-cloud.py --lang ja
+
+      - name: Commit new files
+        run: |
+          git add public/audio
+          if git diff --cached --quiet; then echo "No new voice files."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Add voice files for new words"
+          git push

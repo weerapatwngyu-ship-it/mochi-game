@@ -40,7 +40,45 @@ export type LessonProps = {
   onSkip: () => void;            // "ข้ามไปสอบ"
 };
 
-export type ScreenProps = { lesson: LessonProps };
+/** DOM nodes of the test screen that app.js's effects (burst, mascot poses, speech bubble) aim at. */
+export type TestEls = { q: HTMLElement; mascot: HTMLElement; bubble: HTMLElement | null; bossIco: HTMLElement | null };
+
+/** What the test screen shows after an answer; app.js works it out (scoring stays in app.js). */
+export type TestFeedback = {
+  ok: boolean;
+  verdict: string;                      // "ถูกต้อง!" / "ยังไม่ถูก" / "⏰ หมดเวลา" ...
+  total: number;                        // questions in the run (wrong answers may add corrections)
+  hp: number | null;                    // boss HP left (boss stages)
+  correctionNote: boolean;              // "this word comes back at the end"
+  isLast: boolean;
+  word: { text: string; reading: string; meaning: string; ex: string; exm: string; forms: Forms };
+  sentence: { text: string; exm: string } | null;   // sentence-building questions show the whole sentence
+};
+
+export type TestProps = {
+  title: string;
+  icon: string;
+  boss: boolean;
+  diff: { icon: string; name: string } | null;     // difficulty chip (tutorial worlds)
+  pips: string;                                    // "●●●○○" stage difficulty
+  breather: boolean;
+  tag: "retry" | "review" | null;
+  need: number; base: number;                      // pass mark
+  index: number; total: number;                    // question number (0-based) / questions in the run
+  hp: number;                                      // boss HP at the start of this question
+  mascotSvg: string;
+  autoNextSeconds: number;
+  /** Fill the question box (still drawn by app.js: questionHTML + bindQuestion, shared with the other modes). */
+  mountQuestion: (el: HTMLElement, onAnswer: (ok: boolean, info: { timeout?: boolean }) => void) => void;
+  /** First mascot line, "last question" banner. */
+  start: (els: TestEls) => void;
+  /** Score the answer, play the effects, and say what to show. */
+  answer: (ok: boolean, info: { timeout?: boolean }, els: TestEls) => TestFeedback;
+  speak: (text: string, lang?: string) => void;
+  next: () => void;
+};
+
+export type ScreenProps = { lesson: LessonProps; test: TestProps };
 export type ScreenName = keyof ScreenProps;
 
 export type MochiUI = {

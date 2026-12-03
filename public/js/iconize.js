@@ -40,7 +40,10 @@
     RX.lastIndex = 0;
     if (!s || !RX.test(s)) return;
     const p = t.parentNode;
-    if (!p || SKIP.has(p.nodeName) || (p.closest && p.closest(".no-ic"))) return;
+    if (!p || SKIP.has(p.nodeName)) return;
+    // React screens (.no-ic) own their DOM; old-HTML islands inside them (.ic-ok) still get icons
+    const zone = p.closest && p.closest(".no-ic, .ic-ok");
+    if (zone && zone.classList.contains("no-ic")) return;
     const frag = document.createDocumentFragment();
     let last = 0;
     s.replace(RX, (m, at) => {
