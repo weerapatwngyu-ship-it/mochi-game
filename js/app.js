@@ -1124,8 +1124,11 @@
     </div>`;
   }
 
-  function renderHome() {
+  // Phones show one tab of the home screen at a time (map / duel / review / me); desktops show map + side panel together.
+  let homeTab = "map";
+  function renderHome(tab = homeTab) {
     screen = "home";
+    homeTab = tab;
     tickLives();
     // (a sentence stage added to a world whose boss is already beaten stays optional)
     const current = STAGES.findIndex((s, i) => unlocked(i) && !state.passed[s.id] && !(s.kind === "sentence" && state.passed[WORLDS[s.wi].id + "-boss"]));
@@ -1139,46 +1142,49 @@
     const worlds = WORLDS.map((wd, wi) => worldHTML(wd, wi, current)).join(`<div class="w-link"></div>`);
     app.innerHTML = `
       ${hud(false)}
-      <div class="home-grid">
+      <div class="home-grid tab-${tab}">
         <section class="worlds">
           ${worldNavHTML()}
           ${difficultyHTML()}
           <div class="longmap">${worlds}<div class="w-link"></div>${endlessHTML()}</div>
         </section>
         <aside class="side" id="side">
-          <div class="sheet-head"><b>เมนู</b><span class="spacer"></span><button class="back" id="closesheet" aria-label="ปิด">✕</button></div>
-          <div class="card hero">${Mascot.svg(state.lives === 0 ? "lose" : "idle")}<div class="bubble">${esc(msg)}</div></div>
-          ${langCardHTML()}
-          ${accountCardHTML()}
-          ${arenaCardHTML()}
-          <div class="card">
+          <h2 class="tab-title t-duel">⚔️ ดวล</h2><h2 class="tab-title t-review">💗 ทบทวน</h2><h2 class="tab-title t-me">🙂 ฉัน</h2>
+          <div class="t-me"><div class="card hero">${Mascot.svg(state.lives === 0 ? "lose" : "idle")}<div class="bubble">${esc(msg)}</div></div></div>
+          <div class="t-me">${langCardHTML()}</div>
+          <div class="t-me">${accountCardHTML()}</div>
+          <div class="t-duel">${arenaCardHTML()}</div>
+          <div class="card t-review">
             <div class="row"><h3>💗 ชีวิต</h3><span class="spacer"></span><span class="hearts" data-hearts>${heartsHTML()}</span></div>
             <p class="muted">สอบด่านไม่ผ่านเสีย 1 ดวง · ฟื้นเอง <span data-regen>${regenText()}</span></p>
             <button class="btn secondary" id="review" ${canReview ? "" : "disabled"}>ทบทวนคำแลกชีวิต</button>
+            ${!canReview ? `<p class="muted center" style="margin:8px 0 0">${state.lives >= RULES.maxLives ? "ชีวิตเต็มอยู่แล้ว · ใช้ได้เมื่อเสียชีวิต" : "เรียนให้ได้อย่างน้อย 4 คำก่อน"}</p>` : ""}
           </div>
-          <div class="card">
+          ${state.missed.length ? `<div class="card t-review t-only"><h3>🎯 คำที่เคยพลาด</h3><ul class="missed">
+            ${state.missed.slice(0, 30).map(id => byId[id]).filter(Boolean).map(w => `<li><button class="speak" style="width:40px;height:40px;font-size:18px" data-say="${esc(T(w))}" aria-label="ฟังเสียง">🔊</button><div><b>${disp(w)}</b> = ${esc(w.m)}<br><span class="muted">${esc(w.ex)}</span></div></li>`).join("")}
+          </ul></div>` : ""}
+          <div class="card t-review t-me">
             <div class="row"><b>จำได้จริง</b><span class="spacer"></span><b>${mastered()} / ${ALL.length} คำ</b></div>
             <div class="progress"><i style="width:${mastered() / ALL.length * 100}%"></i></div>
             <p class="muted">นับเมื่อตอบถูกใน 2 วันที่ต่างกัน · คำที่เคยพลาด ${state.missed.length} คำจะกลับมาเป็นกับดัก</p>
             <p class="muted">⭐ ${Object.values(state.stars).reduce((a, b) => a + b, 0)}/${STAGES.length * 3} ดาว · XP ${state.xp} · ดวล ชนะ ${state.duels.w} แพ้ ${state.duels.l}</p>
           </div>
-          <p class="center"><button class="back" id="reset" style="font-size:13px">ล้างข้อมูลทดลอง</button></p>
+          <p class="center t-me"><button class="back" id="reset" style="font-size:13px">ล้างข้อมูลทดลอง</button></p>
         </aside>
       </div>
       <nav class="bottom-nav" aria-label="เมนูหลัก">
-        <button id="bn-map" class="on"><span>🗺️</span>แผนที่</button>
-        <button id="bn-duel"><span>${arenaOpen() ? "⚔️" : "🔒"}</span>ดวล</button>
-        <button id="bn-review" ${canReview ? "" : "disabled"}><span>💗</span>ทบทวน</button>
-        <button id="bn-me"><span>${ccB(LANG().cc)}</span>ฉัน</button>
+        <button id="bn-map" class="${tab === "map" ? "on" : ""}"><span>🗺️</span>แผนที่</button>
+        <button id="bn-duel" class="${tab === "duel" ? "on" : ""}"><span>${arenaOpen() ? "⚔️" : "🔒"}</span>ดวล</button>
+        <button id="bn-review" class="${tab === "review" ? "on" : ""}"><span>💗</span>ทบทวน</button>
+        <button id="bn-me" class="${tab === "me" ? "on" : ""}"><span>${ccB(LANG().cc)}</span>ฉัน</button>
       </nav>`;
-    // Phones: the side panel becomes a pull-up sheet opened from the bottom bar
-    const sheet = open => { document.body.classList.toggle("sheet-open", open); $("bn-me").classList.toggle("on", open); $("bn-map").classList.toggle("on", !open); };
-    onLeave(() => document.body.classList.remove("sheet-open"));
-    $("closesheet").onclick = () => sheet(false);
-    $("bn-me").onclick = () => sheet(!document.body.classList.contains("sheet-open"));
-    $("bn-map").onclick = () => { sheet(false); jumpCur(); };
-    $("bn-duel").onclick = () => arenaOpen() ? go(renderArena) : (sheet(true), $("side").querySelector(".arena-card").scrollIntoView({ block: "center" }));
-    $("bn-review").onclick = () => canReview && go(startReview);
+    // Phones: each bottom-bar button is its own page that scrolls normally
+    const toTab = t => t === homeTab ? (t === "map" ? jumpCur() : window.scrollTo({ top: 0, behavior: "smooth" })) : go(renderHome, t);
+    $("bn-map").onclick = () => toTab("map");
+    $("bn-duel").onclick = () => toTab("duel");
+    $("bn-review").onclick = () => toTab("review");
+    $("bn-me").onclick = () => toTab("me");
+    app.querySelectorAll(".side .missed [data-say]").forEach(b => b.onclick = () => speak(b.dataset.say));
     app.querySelectorAll(".node[data-si]").forEach(nd => nd.onclick = () => {
       const i = +nd.dataset.si;
       if (!unlocked(i)) return bump(nd, "nope");
@@ -1209,7 +1215,7 @@
     const jumpCur = () => { const c = app.querySelector(".node.current"); if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); };
     $("jumpcur").onclick = jumpCur;
     // the long map opens where the player is
-    if (current !== 0 || state.words[ALL[0].id]) setTimeout(jumpCur, 450);
+    if (tab === "map" && (current !== 0 || state.words[ALL[0].id])) setTimeout(jumpCur, 450);
   }
 
   // A stage on the map: boss -> boss card, sentence building -> straight into the test, lesson -> word cards first

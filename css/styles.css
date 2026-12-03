@@ -203,8 +203,8 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; margin-right: 8px;
 .typebox.small { font-size: 16px; padding: 10px 12px; margin-bottom: 8px; }
 .acc-label { font-weight: 800; font-size: 14px; display: block; margin: 6px 0 4px; }
 .acc-row { gap: 6px; align-items: flex-start; }
-.acc-row .typebox { flex: 1; }
-.cc-select { flex: none !important; width: 74px; }
+.acc-row .typebox { flex: 1; min-width: 0; }
+.cc-select, .acc-row .cc-select { flex: none !important; width: 84px; }
 .mini-rating { font-size: 12px; font-weight: 700; color: var(--muted); }
 
 /* ---------- Side panel ---------- */
@@ -622,7 +622,7 @@ html.calm .fx-fire { animation: firefade 1.6s forwards !important; }
 /* ================= Phones & touch ================= */
 html { -webkit-text-size-adjust: 100%; }
 button, a, .node, .choice { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-.hcount, .bottom-nav, .sheet-head, .touchhint { display: none; }
+.hcount, .bottom-nav, .tab-title, .t-only, .touchhint { display: none; }
 
 /* touch screens: no keyboard hints */
 @media (hover: none) {
@@ -645,13 +645,15 @@ button, a, .node, .choice { touch-action: manipulation; -webkit-tap-highlight-co
   .hud .hcount { display: inline; }
   .lvchip .xpbar { width: 28px; }
 
-  /* side panel -> pull-up sheet */
-  .side { display: none; }
-  body.sheet-open .side { display: block; position: fixed; inset: 0; z-index: 40; overflow-y: auto; background: var(--bg);
-    padding: calc(12px + env(safe-area-inset-top)) 14px calc(96px + env(safe-area-inset-bottom)); animation: sheetup .3s cubic-bezier(.2,.9,.3,1.1); }
-  body.sheet-open { overflow: hidden; }
-  .sheet-head { display: flex; align-items: center; margin-bottom: 8px; font-size: 18px; }
-  @keyframes sheetup { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+  /* home tabs: each bottom-bar button shows its own page in the normal page flow (scrolls like any page) */
+  .home-grid.tab-map .side { display: none; }
+  .home-grid:not(.tab-map) .worlds { display: none; }
+  .home-grid .side { position: static; }
+  .home-grid.tab-duel .side > :not(.t-duel),
+  .home-grid.tab-review .side > :not(.t-review),
+  .home-grid.tab-me .side > :not(.t-me) { display: none; }
+  .tab-title { display: block; margin: 4px 2px 12px; font-size: 22px; }
+  .home-grid.tab-review .side > .t-only { display: block; }
 
   /* bottom tab bar */
   .bottom-nav { display: grid; grid-template-columns: repeat(4, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
