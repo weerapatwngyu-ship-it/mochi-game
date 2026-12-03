@@ -233,13 +233,34 @@
   });
   if (hasTTS) speechSynthesis.addEventListener("voiceschanged", loadVoices);
   const LANG_NAMES = { zh: "จีนกลาง", ja: "ญี่ปุ่น", en: "อังกฤษ", th: "ไทย" };
-  function voiceFor(lang) {
-    const want = lang.toLowerCase(), base = want.split("-")[0];
-    const vl = v => v.lang.replace("_", "-").toLowerCase();
-    const exact = VOICES.filter(v => vl(v) === want);
-    // same language, but never Cantonese / Taiwanese voices for Mandarin (zh-CN) if a mainland one exists
-    const family = VOICES.filter(v => vl(v).split("-")[0] === base).sort((a, b) => (/hk|yue/.test(vl(a)) ? 1 : 0) - (/hk|yue/.test(vl(b)) ? 1 : 0));
-    return exact[0] || family[0] || null;
+  // Apple's joke voices (they report en-US too, and iPhones often list them first)
+  const NOVELTY = /\b(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|good news|hysterical|jester|organ|pipe organ|superstar|trinoids|whisper|wobble|zarvox|junior|ralph|fred|kathy|grandma|grandpa|eddy|flo|reed|rocko|sandy|shelley)\b/i;
+  // closest stand-in accent when the exact one is missing (American <-> British before the rest)
+  const NEAR = { "en-us": ["en-ca"], "en-gb": ["en-ie", "en-au", "en-nz"] };
+  const vl = v => (v.lang || "").replace(/_/g, "-").toLowerCase();
+  function voiceScore(v, want) {
+    const l = vl(v), base = want.split("-")[0];
+    if (l.split("-")[0] !== base) return -1;
+    let s = l === want ? 100 : (NEAR[want] || []).includes(l) ? 60 : /^en-(us|gb)$/.test(l) ? 50 : 40;
+    // never Cantonese voices for Mandarin if another Chinese voice exists; Indian/South African English last
+    if (/hk|yue/.test(l)) s -= 30;
+    if (/^en-(in|za|ng)/.test(l)) s -= 15;
+    if (NOVELTY.test(v.name)) s -= 80;
+    if (/natural|neural|premium|enhanced|online/i.test(v.name)) s += 12;
+    else if (/google|siri|samantha|daniel|aaron|nicky|serena|kate|arthur|martha|ava|allison|susan|zira|hazel|libby|aria|jenny|guy|sonia|ryan/i.test(v.name)) s += 8;
+    if (v.default) s += 2;
+    return s;
+  }
+  // best voice for the language; `localOnly` skips voices that need the internet
+  function voiceFor(lang, localOnly = false) {
+    const want = lang.toLowerCase();
+    let best = null, top = -1;
+    VOICES.forEach(v => {
+      if (localOnly && v.localService === false) return;
+      const s = voiceScore(v, want);
+      if (s > top) { top = s; best = v; }
+    });
+    return best;
   }
   const warnedNoVoice = new Set();
   // the voice did play after all: take the warning away
@@ -287,11 +308,11 @@
     }
     speakVoice(text, lang, who);
   }
-  function speakVoice(text, lang, who) {
+  function speakVoice(text, lang, who, localOnly = false) {
     if (player && !player.paused) player.pause();
     if (!hasTTS) { Mascot.talk(who, talkMs(text) + 400); return; }
     voicesReady.then(() => {
-      const v = voiceFor(lang);
+      const v = voiceFor(lang, localOnly);
       // with no voice for this language the device would read it in English, so stay quiet instead
       if (!v && VOICES.length) { Mascot.talk(who, talkMs(text) + 400); return noVoiceNote(lang); }
       speechSynthesis.cancel();
@@ -311,6 +332,9 @@
       u.onerror = e => {
         failed = true;
         Mascot.talk(who, 0);
+        // an online voice (e.g. Google US English) failed, often because there is no internet: try a built-in voice once
+        if (v && v.localService === false && !localOnly && !["interrupted", "canceled", "not-allowed"].includes(e.error)
+            && voiceFor(lang, true)) return speakVoice(text, lang, who, true);
         if (watch && ["language-unavailable", "voice-unavailable", "synthesis-unavailable", "synthesis-failed"].includes(e.error)) noVoiceNote(lang);
       };
       // (blocked autoplay before the first tap reports "not-allowed" and is not a missing voice)
