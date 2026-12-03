@@ -5,15 +5,3 @@ Thumbs.db
 desktop.ini
 tools/.icon-cache/
 icon-compare.html
-
-# Next.js
-node_modules/
-.next/
-out/
-next-env.d.ts
-*.tsbuildinfo
-.vercel
-.env*.local
-
-# local preview screenshots
-.screens/
