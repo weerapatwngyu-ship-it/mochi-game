@@ -618,8 +618,23 @@
   const level = () => 1 + Math.floor(state.xp / RULES.xpPerLevel);
   const league = r => RULES.leagues.slice().reverse().find(l => r >= l.min);
   const nextLeague = r => RULES.leagues.find(l => l.min > r);
-  const unlocked = i => i === 0 || !!state.passed[STAGES[i - 1].id];
-  const arenaOpen = () => !!state.passed[BASICS_BOSS];
+  // Owner account: every stage, the arena and the endless path open, without touching the save.
+  // Only a SHA-256 of the account email is kept here (the repo is public).
+  const OWNER_HASHES = ["3b56a348c6281d46ae8835b6baa0178e79d68ac19b519321848a66a40f95be42"];
+  let unlockAll = false;
+  async function checkOwner(user) {
+    let yes = false;
+    try {
+      const email = user && !user.is_anonymous && user.email ? user.email.trim().toLowerCase() : "";
+      if (email && crypto.subtle) {
+        const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(email));
+        yes = OWNER_HASHES.includes([...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join(""));
+      }
+    } catch (e) { console.warn("owner check failed", e); }
+    if (yes !== unlockAll) { unlockAll = yes; if (screen === "home") go(renderHome); }
+  }
+  const unlocked = i => unlockAll || i === 0 || !!state.passed[STAGES[i - 1].id];
+  const arenaOpen = () => unlockAll || !!state.passed[BASICS_BOSS];
   const basicsProgress = () => { const st = STAGES.filter(s => s.wi < TUTORIAL_COUNT); return [st.filter(s => state.passed[s.id]).length, st.length]; };
   const isTutorial = st => !st.endless && WORLDS[st.wi].tutorial;
   const diffOf = st => isTutorial(st) ? RULES.difficulties[state.difficulty] : RULES.difficulties[1];
@@ -965,13 +980,13 @@
       title: boss ? `บอสไม่รู้จบ #${(k + 1) / 10}` : `ไม่รู้จบ ${k + 1}`,
       icon: boss ? ENDLESS_BOSSES[((k + 1) / 10 - 1) % ENDLESS_BOSSES.length] : ENDLESS_ICONS[k % ENDLESS_ICONS.length] };
   }
-  const endlessOpen = () => STAGES.every(s => state.passed[s.id]);
+  const endlessOpen = () => unlockAll || STAGES.every(s => state.passed[s.id]);
   function endlessHTML() {
     const open = endlessOpen(), done = state.endless || 0;
     const from = Math.max(0, done - 3);
     const nodes = Array.from({ length: 12 }, (_, j) => {
       const s = endlessStage(from + j), k = s.k;
-      const isCur = open && k === done, can = open && k <= done;
+      const isCur = open && k === done, can = open && (unlockAll || k <= done);
       return nodeHTML(s, { cls: [s.kind === "boss" ? "boss" : "", k < done ? "passed" : "", can ? "" : "locked", isCur ? "current" : ""].join(" "), data: `data-ek="${k}"`, isCurrent: isCur, open: can });
     });
     return `
@@ -1145,7 +1160,7 @@
     });
     app.querySelectorAll(".node[data-ek]").forEach(nd => nd.onclick = () => {
       const k = +nd.dataset.ek;
-      if (!endlessOpen() || k > (state.endless || 0)) return bump(nd, "nope");
+      if (!endlessOpen() || (!unlockAll && k > (state.endless || 0))) return bump(nd, "nope");
       go(startEndless, k, false);
     });
     const ar = $("arena"); if (ar) ar.onclick = () => go(renderArena);
@@ -2218,6 +2233,7 @@
   if (window.Online && Online.enabled) {
     let lastUid = null;
     Online.onAuth(u => {
+      checkOwner(u);
       const uid = u ? u.id : null;
       if (uid !== lastUid) { lastUid = uid; if (screen === "home") go(renderHome); }
     });
