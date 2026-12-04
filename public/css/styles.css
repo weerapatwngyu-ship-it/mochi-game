@@ -897,3 +897,13 @@ body:has(.bottom-nav) .site-links { padding-bottom: calc(84px + env(safe-area-in
 @keyframes mc-hero { from { transform: translate(-50%, -190%) scale(.6); opacity: 0; } 60% { transform: translate(-50%, -50%) scale(1.1, .88); opacity: 1; }
   80% { transform: translate(-50%, -54%) scale(.96, 1.05); } to { transform: translate(-50%, -50%); } }
 html.calm .mochi-curtain { display: none; }
+
+/* in-game yes/no box (replaces the browser's confirm) */
+.ask-back { position: fixed; inset: 0; z-index: 9000; display: flex; align-items: center; justify-content: center; padding: 20px;
+  background: rgba(43, 35, 64, .45); animation: ask-fade .15s ease both; }
+.ask-box { width: 100%; max-width: 340px; margin: 0; text-align: center; animation: ask-pop .22s cubic-bezier(.3, 1.4, .5, 1) both; }
+.ask-box p { margin: 4px 0 16px; font-size: 16px; line-height: 1.55; }
+.ask-btns { display: flex; gap: 10px; }
+.ask-btns .btn { flex: 1; margin: 0; }
+@keyframes ask-fade { from { opacity: 0; } }
+@keyframes ask-pop { from { transform: scale(.85); opacity: 0; } }

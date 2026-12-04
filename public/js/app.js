@@ -400,6 +400,24 @@
   function applyMotion() { document.documentElement.classList.toggle("calm", calm()); }
   applyMotion();
   function replayEnter() { app.classList.remove("enter"); void app.offsetWidth; app.classList.add("enter"); }
+  // Yes/no question drawn inside the game (the browser's own confirm() is blocked or auto-cancelled
+  // in some in-app browsers, e.g. LINE or app panes). Resolves true for the main button.
+  function ask(text, ok = "ตกลง", cancel = "ยกเลิก") {
+    return new Promise(done => {
+      const before = document.activeElement;
+      const d = document.createElement("div");
+      d.className = "ask-back";
+      d.innerHTML = `<div class="card ask-box" role="alertdialog" aria-modal="true" aria-labelledby="ask-t">
+        <p id="ask-t">${esc(text).replace(/\n/g, "<br>")}</p>
+        <div class="ask-btns"><button class="btn secondary" data-v="0">${esc(cancel)}</button><button class="btn" data-v="1">${esc(ok)}</button></div></div>`;
+      const end = v => { d.remove(); document.removeEventListener("keydown", key); if (before && before.focus) before.focus(); done(v); };
+      const key = e => { if (e.key === "Escape") end(false); };
+      d.onclick = e => { const b = e.target.closest("[data-v]"); if (b) end(b.dataset.v === "1"); else if (e.target === d) end(false); };
+      document.addEventListener("keydown", key);
+      document.body.appendChild(d);
+      d.querySelector('[data-v="1"]').focus();
+    });
+  }
   // a big floating message over the screen (streaks, last question, K.O.); never blocks taps
   function banner(html, cls = "", ms = 1300) {
     const b = document.createElement("div");
@@ -1259,7 +1277,7 @@
     // Sign out: upload the latest progress first, then clear this device so the next person starts clean
     // (the progress stays in the account and comes back on the next sign-in).
     if ($("accout")) $("accout").onclick = async () => {
-      if (!confirm("ออกจากระบบ?\nความคืบหน้าบันทึกไว้ในบัญชีแล้ว ล็อกอินกลับมาเมื่อไหร่ก็เล่นต่อได้")) return;
+      if (!await ask("ออกจากระบบ?\nความคืบหน้าบันทึกไว้ในบัญชีแล้ว ล็อกอินกลับมาเมื่อไหร่ก็เล่นต่อได้", "ออกจากระบบ")) return;
       const b = $("accout"); b.disabled = true; b.textContent = "กำลังออกจากระบบ…";
       try { await Online.pushSave(state, true); } catch (e) { console.warn("final save failed", e); }
       await Online.signOut();
@@ -1371,7 +1389,7 @@
     });
     const ar = $("arena"); if (ar) ar.onclick = () => go(renderArena);
     $("review").onclick = () => go(startReview);
-    $("reset").onclick = () => { if (confirm("ล้างความคืบหน้าทั้งหมดในเครื่องนี้? (ทุกภาษา)")) { state = fresh(); save(); go(renderHome); } };
+    $("reset").onclick = async () => { if (await ask("ล้างความคืบหน้าทั้งหมดในเครื่องนี้? (ทุกภาษา)", "ล้างข้อมูล")) { state = fresh(); save(); go(renderHome); } };
     app.querySelectorAll(".wchip").forEach(c => c.onclick = () => { const el = $("world-" + c.dataset.wi); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); });
     app.querySelectorAll(".diff").forEach(b => b.onclick = () => { state.difficulty = +b.dataset.d; save(); go(renderHome); });
     app.querySelectorAll(".lang").forEach(b => b.onclick = () => { switchLang(b.dataset.lang); syncRating(); go(renderHome); });
@@ -2054,8 +2072,9 @@
       <div class="timer"><i id="bar"></i></div>
       <div class="ladder" id="ladder">${RULES.ladder.map(([s, p]) => `<span data-p="${p}">+${p} ≤${s}วิ</span>`).join("")}</div>
       <div id="q"><div class="card center"><p class="muted">ครบ ${r.size} คนแล้ว!${run.hasBots ? " (บางที่นั่งเป็นบอท)" : ""}</p><div class="count" id="count">…</div></div></div></div>`;
-    $("back").onclick = () => {
-      if (!confirm(r.mode === "ranked" && r.rated ? "ออกจากแมตช์? จะนับเป็นแพ้และเสียแต้มแรงค์" : "ออกจากแมตช์?")) return;
+    const backBtn = $("back");
+    backBtn.onclick = async () => {
+      if (!await ask(r.mode === "ranked" && r.rated ? "ออกจากแมตช์? จะนับเป็นแพ้และเสียแต้มแรงค์" : "ออกจากแมตช์?", "ออก") || !backBtn.isConnected || run.finished) return;
       run.finished = true;
       Online.leaveRoom(r.id).finally(() => go(renderArena));
     };
@@ -2399,7 +2418,8 @@
       <div class="timer"><i id="bar"></i></div>
       <div class="ladder" id="ladder">${RULES.ladder.map(([s, p]) => `<span data-p="${p}">+${p} ≤${s}วิ</span>`).join("")}</div>
       <div id="q" class="q-in">${questionHTML(q, { trap: isTrap })}</div></div>`;
-    $("back").onclick = () => { if (confirm("ออกจากดวล? จะนับเป็นแพ้")) finishDuel(run, true); };
+    const backBtn = $("back");
+    backBtn.onclick = async () => { if (await ask("ออกจากดวล? จะนับเป็นแพ้", "ออก") && backBtn.isConnected) finishDuel(run, true); };
 
     const meEl = $("fme"), botEl = $("fbot");
     const bar = $("bar"), ladderEls = [...document.querySelectorAll("#ladder span")];
@@ -2581,7 +2601,8 @@
         <div class="timer"><i id="bar"></i></div>
       </div>
       <div class="p2grid">${panel(0)}<div class="vs">VS</div>${panel(1)}</div></div>`;
-    $("back").onclick = () => { if (confirm("ออกจากดวล?")) go(renderArena); };
+    const backBtn = $("back");
+    backBtn.onclick = async () => { if (await ask("ออกจากดวล?", "ออก") && backBtn.isConnected) go(renderArena); };
     if (q.type === "meaning") setTimeout(() => speak(T(q.word)), 250);
     if (run.i === n - 1) banner("ข้อสุดท้าย! ⚡", "last", 1000);
 
