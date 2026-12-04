@@ -24,6 +24,7 @@
     } catch (e) { console.warn("clock sync failed", e); }
   }
 
+  let authHooked = false;
   const Online = {
     enabled,
     get user() { return user; },
@@ -32,18 +33,15 @@
     onAuth(f) { listeners.add(f); return () => listeners.delete(f); },
     now: () => Date.now() + offset,            // server clock, estimated
 
-    // Signs in silently as a guest the first time, so progress can be saved right away.
+    // Picks up the sign-in this device already has. Playing needs a real account (Google or email):
+    // there are no guest accounts any more, and an old guest sign-in left on a device is dropped.
     async init() {
       if (!enabled) return null;
-      sb.auth.onAuthStateChange((_e, session) => { user = session ? session.user : null; emit(); });
+      if (!authHooked) { authHooked = true; sb.auth.onAuthStateChange((_e, session) => { user = session && !session.user.is_anonymous ? session.user : null; emit(); }); }
       let { data: { session } } = await sb.auth.getSession();
-      if (!session) {
-        const r = await sb.auth.signInAnonymously();
-        if (r.error) { console.warn("guest sign-in failed (enable Anonymous sign-ins in Supabase)", r.error); return null; }
-        session = r.data.session;
-      }
-      user = session.user;
-      measureOffset();   // duels need it; don't hold up the start for it
+      if (session && session.user.is_anonymous) { await sb.auth.signOut({ scope: "local" }).catch(() => {}); session = null; }
+      user = session ? session.user : null;
+      if (user) measureOffset();   // duels need it; don't hold up the start for it
       emit();
       return user;
     },

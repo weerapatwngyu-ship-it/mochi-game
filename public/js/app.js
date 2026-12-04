@@ -2751,7 +2751,6 @@
         <button class="btn secondary" id="wsend">ส่งลิงก์เข้าสู่ระบบ</button>
         <p class="muted" id="wmsg"></p>
       </div>
-      <p class="center"><button class="back" id="wguest" style="font-size:13px">เล่นโดยไม่ล็อกอิน (เก็บความคืบหน้าในเครื่องนี้เท่านั้น)</button></p>
     </div>`;
     later(() => mascotSay($("say"), "สวัสดี! ฉันชื่อโมจิ เข้าสู่ระบบแล้วมาเรียนด้วยกันนะ", app.querySelector(".hero")), 300);
     const msg = t => { $("wmsg").textContent = t; };
@@ -2770,7 +2769,6 @@
       try { await Online.emailSignIn(email); msg("ส่งแล้ว! เปิดอีเมลจาก Supabase Auth ในเครื่องนี้ แล้วแตะลิงก์ในอีเมล (ดูในโฟลเดอร์สแปมด้วย)"); }
       catch (e) { $("wsend").disabled = false; msg("ไม่สำเร็จ: " + e.message); }
     };
-    $("wguest").onclick = () => go(renderHome);
   }
 
   tickLives(); save();
@@ -2791,7 +2789,7 @@
       setTimeout(() => { if (screen === "splash") go(renderHome); }, 4000);
     }
   } else go(renderHome);
-  const enterGame = () => { if (screen === "splash") go(Online.user && Online.isGuest ? renderWelcome : renderHome); };
+  const enterGame = () => { if (screen === "splash") go(Online.user && !Online.isGuest ? renderHome : renderWelcome); };
 
   // ---------- Online start-up: guest sign-in, then pick the newer of local vs cloud save ----------
   if (window.Online && Online.enabled) {
@@ -2800,7 +2798,7 @@
       checkOwner(u);
       if (u && !u.is_anonymous && state.pendingEmail) { delete state.pendingEmail; save(); }
       const uid = u ? u.id : null;
-      if (uid !== lastUid) { lastUid = uid; if (screen === "home") go(renderHome); }
+      if (uid !== lastUid) { lastUid = uid; if (screen === "home") go(uid ? renderHome : renderWelcome); }
       // signed in from the welcome screen (e.g. the email link opened in another tab): reload to pick up that account's save
       if (screen === "welcome" && u && !u.is_anonymous) location.reload();
     });
@@ -2812,7 +2810,7 @@
       history.replaceState(null, "", location.pathname);
     }
     Online.init().then(async u => {
-      if (!u) return go(renderHome);
+      if (!u) { if (screen !== "welcome") go(renderWelcome); return; }   // no account on this device: sign in first
       try {
         const cloud = await Online.loadSave();
         const localHasProgress = Object.keys(state.words || {}).length > 0 || Object.keys(state.prog || {}).length > 0;
