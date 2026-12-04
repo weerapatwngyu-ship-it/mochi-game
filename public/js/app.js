@@ -2736,7 +2736,7 @@
     if ($("pzero")) $("pzero").onclick = () => { state.placed = 1; save(); go(renderHome, "map"); };
   }
 
-  // ---------- Welcome: sign in first (one tap with Google, or an email link); signed-in players skip it ----------
+  // ---------- Welcome: sign in with Google first; signed-in players skip it ----------
   function renderWelcome() {
     screen = "welcome";
     app.innerHTML = `<div class="narrow welcome">
@@ -2746,9 +2746,6 @@
         <h3 class="center" style="margin-top:0">เข้าสู่ระบบ</h3>
         <p class="muted center">ความคืบหน้าจะไม่หาย และเล่นต่อได้ทุกเครื่อง</p>
         <div id="wsocial"></div>
-        <p class="muted center" style="margin:14px 0 6px">หรือใช้อีเมล (ส่งลิงก์เข้าสู่ระบบให้ ไม่ต้องตั้งรหัสผ่าน)</p>
-        <input id="wemail" class="typebox small" type="email" autocomplete="email" placeholder="อีเมลของคุณ">
-        <button class="btn secondary" id="wsend">ส่งลิงก์เข้าสู่ระบบ</button>
         <p class="muted" id="wmsg"></p>
       </div>
     </div>`;
@@ -2756,19 +2753,14 @@
     const msg = t => { $("wmsg").textContent = t; };
     Online.providers().then(list => {
       const box = $("wsocial"); if (!box) return;
-      box.innerHTML = list.filter(k => PROVIDERS[k]).map(k => `<button class="btn social-btn sb-${k}" data-p="${k}"><span class="sb-ico">${PROVIDERS[k].icon}</span>เข้าสู่ระบบด้วย ${PROVIDERS[k].name}</button>`).join("");
+      const known = list.filter(k => PROVIDERS[k]);
+      if (!known.length) known.push("google");   // settings couldn't be read (offline?): Google is the sign-in in use
+      box.innerHTML = known.map(k => `<button class="btn social-btn sb-${k}" data-p="${k}"><span class="sb-ico">${PROVIDERS[k].icon}</span>เข้าสู่ระบบด้วย ${PROVIDERS[k].name}</button>`).join("");
       box.querySelectorAll("[data-p]").forEach(b => b.onclick = async () => {
         b.disabled = true;
         try { await Online.signInWith(b.dataset.p); } catch (e) { b.disabled = false; msg("ไม่สำเร็จ: " + e.message); }
       });
     });
-    $("wsend").onclick = async () => {
-      const email = $("wemail").value.trim();
-      if (!/^\S+@\S+\.\S+$/.test(email)) return msg("อีเมลไม่ถูกต้อง");
-      $("wsend").disabled = true;
-      try { await Online.emailSignIn(email); msg("ส่งแล้ว! เปิดอีเมลจาก Supabase Auth ในเครื่องนี้ แล้วแตะลิงก์ในอีเมล (ดูในโฟลเดอร์สแปมด้วย)"); }
-      catch (e) { $("wsend").disabled = false; msg("ไม่สำเร็จ: " + e.message); }
-    };
   }
 
   tickLives(); save();
