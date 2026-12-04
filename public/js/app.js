@@ -1249,7 +1249,8 @@
         `<p class="muted center" style="margin:10px 0 0">หรือใช้อีเมล</p>`;
       box.querySelectorAll("[data-p]").forEach(b => b.onclick = async () => {
         b.disabled = true;
-        try { await Online.signInWith(b.dataset.p); } catch (e) { b.disabled = false; msg("ไม่สำเร็จ: " + e.message); }
+        const cv = mochiCurtain(false);   // mochi flows over the screen, then we head off to the provider
+        try { await new Promise(r => setTimeout(r, 1100)); await Online.signInWith(b.dataset.p); } catch (e) { b.disabled = false; cv.open(); msg("ไม่สำเร็จ: " + e.message); }
       });
     });
     Online.profile().then(p => { if (p && $("accname")) { $("accname").value = p.display_name; $("acccc").value = p.country; } }).catch(() => {});
@@ -2784,25 +2785,22 @@
     });
   }
 
-  // Scene change after signing in: a sheet of mochi pours down over the screen while the account loads,
-  // then drops away to show the game. open() starts the drop (it waits until the pour has finished).
-  function mochiCurtain() {
+  // Scene change around signing in: liquid mochi flows across the screen from the top and covers it (cover),
+  // holds while Google / the account loads, then keeps flowing out the bottom to show the game (open()).
+  function mochiCurtain(instant) {
     if (calm() || matchMedia("(prefers-reduced-motion: reduce)").matches) return { open() {} };
     const c = document.createElement("div");
-    c.className = "mochi-curtain"; c.setAttribute("aria-hidden", "true");
-    const bits = [];
-    for (let row = 0; row < 4; row++) for (let col = 0; col < 5; col++) {
-      const x = col * 21 - 4 + (row % 2) * 10 + Math.random() * 6, y = row * 26 - 6 + Math.random() * 8;
-      if (x > 14 && x < 72 && y > 20 && y < 70) continue;   // keep the middle clear for the big mochi
-      bits.push(`<span class="mc-bit" style="left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;--d:${(row * 0.07 + Math.random() * 0.25).toFixed(2)}s;--r:${Math.round(Math.random() * 50 - 25)}deg;--s:${(0.65 + Math.random() * 0.6).toFixed(2)}">${Mascot.svg(Math.random() < 0.5 ? "happy" : "idle")}</span>`);
-    }
-    c.innerHTML = `<div class="mc-sheet">${bits.join("")}<div class="mc-hero">${Mascot.svg("win")}<p>ยินดีต้อนรับ!</p></div></div>`;
+    c.className = "mochi-curtain" + (instant ? " now" : ""); c.setAttribute("aria-hidden", "true");
+    const cols = ["#ffb3c7", "#ffd9c2", "#fff6ec"];   // strawberry, peach, plain: the last one is on top
+    const edge = col => "url(\"data:image/svg+xml," + encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='260' height='90' viewBox='0 0 260 90'><path d='M0 0V34C22 58 34 84 62 66C88 50 98 26 128 46C160 68 176 86 202 62C220 46 234 26 260 36V0Z' fill='${col}'/></svg>`) + "\")";
+    c.innerHTML = cols.map((col, i) => `<div class="mc-layer" style="--i:${i};--e:${edge(col)};--c:${col}"><i class="mc-edge l"></i><i class="mc-body"></i><i class="mc-edge r"></i></div>`).join("")
+      + `<div class="mc-hero">${Mascot.svg("win")}<p>ยินดีต้อนรับ!</p></div>`;
     document.body.appendChild(c);
     const shown = Date.now();
     let done = false;
     return { open() {
       if (done) return; done = true;
-      setTimeout(() => { c.classList.add("out"); setTimeout(() => c.remove(), 1000); }, Math.max(0, 1500 - (Date.now() - shown)));
+      setTimeout(() => { c.classList.add("out"); setTimeout(() => c.remove(), 1900); }, Math.max(0, (instant ? 900 : 1700) - (Date.now() - shown)));
     } };
   }
   let curtain = null;
@@ -2820,7 +2818,7 @@
     if (!justSignedIn && (!storedUser || storedUser.is_anonymous)) go(renderWelcome);
     else if (!justSignedIn && hasLocal) go(renderHome);
     else {   // first visit on this device for an account: wait for its cloud save (at most 4 s)
-      if (justSignedIn) { curtain = mochiCurtain(); setTimeout(() => curtain && curtain.open(), 4200); }
+      if (justSignedIn) { curtain = mochiCurtain(true); setTimeout(() => curtain && curtain.open(), 4200); }
       screen = "splash";
       app.innerHTML = `<div class="narrow welcome"><div class="logo big">🥟 โมจิ<span>ดวลคำศัพท์</span></div><div class="card hero">${Mascot.svg("idle")}<div class="bubble">กำลังโหลด…</div></div></div>`;
       setTimeout(() => { if (screen === "splash") go(renderHome); }, 4000);

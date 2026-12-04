@@ -877,25 +877,28 @@ html, body { overflow-x: clip; }
 /* on screens with the fixed bottom menu (phones), keep the links above it */
 body:has(.bottom-nav) .site-links { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
 
-/* scene change after signing in: mochi pour down, then the sheet drops away to show the game */
+/* scene change around signing in: liquid mochi pours down the screen, covers it, then flows on out the bottom */
 .mochi-curtain { position: fixed; inset: 0; z-index: 9999; overflow: hidden; pointer-events: none; }
-.mc-sheet { position: absolute; inset: 0; background: radial-gradient(circle at 50% 45%, #fff8ef 0, #ffe7d9 60%, #ffd3c0 100%);
-  animation: mc-in .75s cubic-bezier(.2, .9, .3, 1.12) both; }
-.mochi-curtain.out .mc-sheet { animation: mc-out .9s cubic-bezier(.55, 0, .8, .2) forwards; }
-@keyframes mc-in { from { transform: translateY(-105%); } to { transform: none; } }
-@keyframes mc-out { from { transform: none; } to { transform: translateY(110%); } }
-.mc-bit { position: absolute; width: calc(78px * var(--s)); opacity: .9;
-  transform: rotate(var(--r)); animation: mc-bit 1s cubic-bezier(.3, 1.35, .5, 1) var(--d) both; }
-.mc-bit .mascot-wrap, .mc-hero .mascot-wrap { width: 100%; }
-@keyframes mc-bit { from { transform: translateY(-70vh) rotate(0); opacity: 0; } 50% { opacity: .9; } to { transform: rotate(var(--r)); } }
-.mochi-curtain.out .mc-bit { animation: mc-spill .8s cubic-bezier(.5, 0, .9, .4) calc(var(--d) * .6) forwards; }
-@keyframes mc-spill { from { transform: rotate(var(--r)); } to { transform: translateY(40vh) rotate(calc(var(--r) * 3)); } }
-.mc-hero { position: absolute; left: 50%; top: 50%; width: min(200px, 48vw); text-align: center;
-  transform: translate(-50%, -50%); animation: mc-hero 1s cubic-bezier(.3, 1.5, .5, 1) .3s both; }
-.mc-hero::before { content: ""; position: absolute; inset: -18% -22% 0; border-radius: 50%; background: rgba(255, 255, 255, .75); filter: blur(8px); z-index: -1; }
+.mc-layer { position: absolute; left: 0; right: 0; top: -90px; height: calc(100vh + 180px); display: flex; flex-direction: column;
+  filter: drop-shadow(0 0 14px rgba(255, 140, 160, .35));
+  animation: mc-in .95s cubic-bezier(.25, .75, .3, 1) calc(var(--i) * .14s) both; }
+.mc-body { flex: 1; background: var(--c); }
+.mc-edge { flex: none; height: 90px; background: var(--e) repeat-x 0 0 / 260px 90px; animation: mc-wave 1.6s linear infinite; }
+.mc-edge.l { transform: scaleY(-1); animation-direction: reverse; }
+.mc-edge.r { animation-duration: 1.3s; }
+@keyframes mc-wave { to { background-position-x: 260px; } }
+@keyframes mc-in { from { transform: translateY(calc(-100vh - 190px)); } to { transform: none; } }
+@keyframes mc-out { from { transform: none; } to { transform: translateY(calc(100vh + 190px)); } }
+.mochi-curtain.now .mc-layer { animation: none; }
+.mochi-curtain.out .mc-layer { animation: mc-out 1s cubic-bezier(.6, .1, .75, .45) calc((2 - var(--i)) * .16s) both; }
+.mc-hero { position: absolute; left: 50%; top: 50%; width: min(200px, 48vw); text-align: center; transform: translate(-50%, -50%);
+  animation: mc-hero .7s cubic-bezier(.3, 1.5, .5, 1) .75s both; }
+.mochi-curtain.now .mc-hero { animation: none; }
+.mochi-curtain.out .mc-hero { animation: mc-hero-out .45s ease-in forwards; }
+.mc-hero .mascot-wrap { width: 100%; }
 .mc-hero p { margin: 4px 0 0; font-size: clamp(22px, 6vw, 30px); font-weight: 800; color: var(--brand-dark); }
-@keyframes mc-hero { from { transform: translate(-50%, -190%) scale(.6); opacity: 0; } 60% { transform: translate(-50%, -50%) scale(1.1, .88); opacity: 1; }
-  80% { transform: translate(-50%, -54%) scale(.96, 1.05); } to { transform: translate(-50%, -50%); } }
+@keyframes mc-hero { from { transform: translate(-50%, -50%) scale(.3); opacity: 0; } 60% { transform: translate(-50%, -50%) scale(1.1, .9); opacity: 1; } to { transform: translate(-50%, -50%); opacity: 1; } }
+@keyframes mc-hero-out { to { transform: translate(-50%, -50%) scale(.6); opacity: 0; } }
 html.calm .mochi-curtain { display: none; }
 
 /* in-game yes/no box (replaces the browser's confirm) */
