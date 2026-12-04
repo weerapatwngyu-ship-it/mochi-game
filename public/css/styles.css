@@ -876,3 +876,24 @@ html, body { overflow-x: clip; }
 .site-links a:hover, .site-links a:focus-visible { color: #ff7a59; }
 /* on screens with the fixed bottom menu (phones), keep the links above it */
 body:has(.bottom-nav) .site-links { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+
+/* scene change after signing in: mochi pour down, then the sheet drops away to show the game */
+.mochi-curtain { position: fixed; inset: 0; z-index: 9999; overflow: hidden; pointer-events: none; }
+.mc-sheet { position: absolute; inset: 0; background: radial-gradient(circle at 50% 45%, #fff8ef 0, #ffe7d9 60%, #ffd3c0 100%);
+  animation: mc-in .75s cubic-bezier(.2, .9, .3, 1.12) both; }
+.mochi-curtain.out .mc-sheet { animation: mc-out .9s cubic-bezier(.55, 0, .8, .2) forwards; }
+@keyframes mc-in { from { transform: translateY(-105%); } to { transform: none; } }
+@keyframes mc-out { from { transform: none; } to { transform: translateY(110%); } }
+.mc-bit { position: absolute; width: calc(78px * var(--s)); opacity: .9;
+  transform: rotate(var(--r)); animation: mc-bit 1s cubic-bezier(.3, 1.35, .5, 1) var(--d) both; }
+.mc-bit .mascot-wrap, .mc-hero .mascot-wrap { width: 100%; }
+@keyframes mc-bit { from { transform: translateY(-70vh) rotate(0); opacity: 0; } 50% { opacity: .9; } to { transform: rotate(var(--r)); } }
+.mochi-curtain.out .mc-bit { animation: mc-spill .8s cubic-bezier(.5, 0, .9, .4) calc(var(--d) * .6) forwards; }
+@keyframes mc-spill { from { transform: rotate(var(--r)); } to { transform: translateY(40vh) rotate(calc(var(--r) * 3)); } }
+.mc-hero { position: absolute; left: 50%; top: 50%; width: min(200px, 48vw); text-align: center;
+  transform: translate(-50%, -50%); animation: mc-hero 1s cubic-bezier(.3, 1.5, .5, 1) .3s both; }
+.mc-hero::before { content: ""; position: absolute; inset: -18% -22% 0; border-radius: 50%; background: rgba(255, 255, 255, .75); filter: blur(8px); z-index: -1; }
+.mc-hero p { margin: 4px 0 0; font-size: clamp(22px, 6vw, 30px); font-weight: 800; color: var(--brand-dark); }
+@keyframes mc-hero { from { transform: translate(-50%, -190%) scale(.6); opacity: 0; } 60% { transform: translate(-50%, -50%) scale(1.1, .88); opacity: 1; }
+  80% { transform: translate(-50%, -54%) scale(.96, 1.05); } to { transform: translate(-50%, -50%); } }
+html.calm .mochi-curtain { display: none; }

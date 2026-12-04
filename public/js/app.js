@@ -2763,6 +2763,29 @@
     });
   }
 
+  // Scene change after signing in: a sheet of mochi pours down over the screen while the account loads,
+  // then drops away to show the game. open() starts the drop (it waits until the pour has finished).
+  function mochiCurtain() {
+    if (calm() || matchMedia("(prefers-reduced-motion: reduce)").matches) return { open() {} };
+    const c = document.createElement("div");
+    c.className = "mochi-curtain"; c.setAttribute("aria-hidden", "true");
+    const bits = [];
+    for (let row = 0; row < 4; row++) for (let col = 0; col < 5; col++) {
+      const x = col * 21 - 4 + (row % 2) * 10 + Math.random() * 6, y = row * 26 - 6 + Math.random() * 8;
+      if (x > 14 && x < 72 && y > 20 && y < 70) continue;   // keep the middle clear for the big mochi
+      bits.push(`<span class="mc-bit" style="left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;--d:${(row * 0.07 + Math.random() * 0.25).toFixed(2)}s;--r:${Math.round(Math.random() * 50 - 25)}deg;--s:${(0.65 + Math.random() * 0.6).toFixed(2)}">${Mascot.svg(Math.random() < 0.5 ? "happy" : "idle")}</span>`);
+    }
+    c.innerHTML = `<div class="mc-sheet">${bits.join("")}<div class="mc-hero">${Mascot.svg("win")}<p>ยินดีต้อนรับ!</p></div></div>`;
+    document.body.appendChild(c);
+    const shown = Date.now();
+    let done = false;
+    return { open() {
+      if (done) return; done = true;
+      setTimeout(() => { c.classList.add("out"); setTimeout(() => c.remove(), 1000); }, Math.max(0, 1500 - (Date.now() - shown)));
+    } };
+  }
+  let curtain = null;
+
   tickLives(); save();
   // Online: wait for the account and the cloud save, then the welcome screen (guests) or the game (signed in)
   if (window.Online && Online.enabled) {
@@ -2776,12 +2799,16 @@
     if (!justSignedIn && (!storedUser || storedUser.is_anonymous)) go(renderWelcome);
     else if (!justSignedIn && hasLocal) go(renderHome);
     else {   // first visit on this device for an account: wait for its cloud save (at most 4 s)
+      if (justSignedIn) { curtain = mochiCurtain(); setTimeout(() => curtain && curtain.open(), 4200); }
       screen = "splash";
       app.innerHTML = `<div class="narrow welcome"><div class="logo big">🥟 โมจิ<span>ดวลคำศัพท์</span></div><div class="card hero">${Mascot.svg("idle")}<div class="bubble">กำลังโหลด…</div></div></div>`;
       setTimeout(() => { if (screen === "splash") go(renderHome); }, 4000);
     }
   } else go(renderHome);
-  const enterGame = () => { if (screen === "splash") go(Online.user && !Online.isGuest ? renderHome : renderWelcome); };
+  const enterGame = () => {
+    if (screen === "splash") go(Online.user && !Online.isGuest ? renderHome : renderWelcome);
+    if (curtain) curtain.open();
+  };
 
   // ---------- Online start-up: guest sign-in, then pick the newer of local vs cloud save ----------
   if (window.Online && Online.enabled) {
